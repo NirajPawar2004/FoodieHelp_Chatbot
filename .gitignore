@@ -18,6 +18,9 @@ data/chroma_db/
 *.db
 *.sqlite3
 
+# Embarko local deployment state
+.embarko-base
+
 # Logs & temp files
 *.log
 .DS_Store

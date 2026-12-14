@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Dict, Any, List, Optional
 
 from config.settings import settings
+from agent.guardrails import Guardrails
 from rag.retriever import PolicyRetriever
 from rag.prompt_templates import RAG_SYSTEM_PROMPT, RAG_QUERY_PROMPT_TEMPLATE
 from services.gemini_service import GeminiService, gemini_service
@@ -65,8 +66,8 @@ class RAGPipeline:
         if not chunks:
             return {
                 "answer": (
-                    "I checked our policy guidelines, but I don't see specific details covering that situation. "
-                    "Would you like me to connect you with a team member who can help look into this further?"
+                    "I checked our policy guidelines, but I don't see specific details covering that situation — "
+                    "please share your Order ID or ask to speak with a support supervisor."
                 ),
                 "sources": [],
                 "context_used": "",
@@ -89,7 +90,7 @@ class RAGPipeline:
 
             if llm_result["success"]:
                 return {
-                    "answer": llm_result["content"],
+                    "answer": Guardrails.enforce_one_line(llm_result["content"]),
                     "sources": sources,
                     "context_used": context,
                     "retrieved_count": len(chunks),
@@ -97,11 +98,11 @@ class RAGPipeline:
                     "offline_fallback": False
                 }
 
-        # Offline / Fallback mode: synthesize smooth, warm natural language customer response
+        # Offline / Fallback mode: synthesize concise 1-line grounded response
         natural_summary = self._synthesize_natural_offline_answer(question=question, chunks=chunks)
 
         return {
-            "answer": natural_summary,
+            "answer": Guardrails.enforce_one_line(natural_summary),
             "sources": sources,
             "context_used": context,
             "retrieved_count": len(chunks),
@@ -111,7 +112,7 @@ class RAGPipeline:
 
     def _synthesize_natural_offline_answer(self, question: str, chunks: List[Dict[str, Any]]) -> str:
         """
-        Synthesize a grounded, warm, empathetic, natural customer support response
+        Synthesize a concise 1-line grounded customer support response
         from retrieved policy context without mentioning files, rule codes, or internal IDs.
         """
         q_lower = question.lower()
@@ -119,82 +120,60 @@ class RAGPipeline:
         # Cancellation inquiries
         if any(w in q_lower for w in ["cancel", "cancellation"]):
             return (
-                "Here is how our order cancellation policy works:\n\n"
-                "• **Placed Stage (Before Kitchen Prepares):** You can cancel for a **100% full refund** to your original payment method.\n"
-                "• **Preparing Stage (Kitchen In Progress):** You can cancel with a **50% partial refund** to cover ingredients already used by the restaurant.\n"
-                "• **Out for Delivery or Delivered:** Once our delivery partner is on the way, cancellations are no longer possible.\n\n"
-                "If you would like to cancel an active order, please share your **Order ID** and I'll be glad to assist you!"
+                "Orders in the **Placed** stage qualify for a **100% full refund** and **Preparing** orders qualify for a **50% partial refund**, "
+                "while orders already Out for Delivery or Delivered cannot be cancelled."
             )
 
         # General Refund Policy
         if any(w in q_lower for w in ["refund policy", "refund rules", "refund criteria", "refunds", "refund"]):
             return (
-                "Here is how our customer refund policy works:\n\n"
-                "• **Missing Items:** 100% refund for the missing item(s) if reported within 24 hours of delivery.\n"
-                "• **Incorrect Items:** 100% item refund or complimentary replacement. For critical dietary violations (e.g. non-veg delivered for veg), an immediate 100% full order refund is provided.\n"
-                "• **Cancelled Orders:** 100% refund if cancelled before kitchen preparation (Placed stage); 50% refund during kitchen preparation.\n"
-                "• **Damaged Packaging or Broken Tamper Seals:** Immediate 100% refund or free re-delivery.\n"
-                "• **Payment Errors:** Duplicate or failed transaction charges are automatically reversed within 3 to 5 business days.\n\n"
-                "All approved refunds are credited back to your original payment method or FoodiePay Wallet within 3 to 5 business days.\n\n"
-                "If you would like to check refund eligibility for a specific order, please share your **Order ID**!"
+                "Approved refunds cover missing/wrong items (100% within 24h), dietary violations or broken seals (100% full order), "
+                "and pre-delivery cancellations (100% Placed / 50% Preparing) within 3 to 5 business days."
             )
 
         # Missing items
         if any(w in q_lower for w in ["missing item", "missing food", "item was missing", "missing"]):
             return (
-                "If an item was missing from your delivered order:\n\n"
-                "• You are eligible for a **100% refund** for the missing item(s), including applicable taxes.\n"
-                "• Please report missing items within **24 hours** of delivery.\n"
-                "• Refunds are credited to your original payment method or FoodiePay Wallet within 3 to 5 business days.\n\n"
-                "To process a refund for a missing item, simply share your **Order ID** and the item name!"
+                "Missing items reported within **24 hours** of delivery qualify for a **100% refund** (including taxes) in 3 to 5 business days — "
+                "share your **Order ID** and item name to check eligibility."
             )
 
         # Wrong food / Dietary violation
         if any(w in q_lower for w in ["wrong item", "wrong food", "incorrect dish", "incorrect item", "dietary", "non-veg", "veg"]):
             return (
-                "If you received an incorrect meal or experienced a dietary issue:\n\n"
-                "• For incorrect items reported within 24 hours of delivery, you receive a **100% item refund** or an immediate replacement.\n"
-                "• For critical dietary violations (such as non-vegetarian food delivered in place of a vegetarian dish), we provide an **immediate 100% full order refund** and initiate an urgent restaurant review.\n\n"
-                "Please provide your **Order ID** so our support team can take care of this for you right away!"
+                "Incorrect items reported within 24 hours receive a **100% item refund or replacement**, while dietary violations receive an "
+                "**immediate 100% full order refund** — share your **Order ID** to proceed."
             )
 
         # Packaging / Tamper seal / Food safety
         if any(w in q_lower for w in ["tamper", "seal", "packaging", "hygiene", "damage", "spill", "safety"]):
             return (
-                "Your food safety and health are our highest priority:\n\n"
-                "• All FoodieHelp deliveries are secured with tamper-evident safety seals.\n"
-                "• If your order arrives with a broken or tampered seal, or noticeable packaging damage, please **do not consume the food**.\n"
-                "• You are entitled to an **immediate 100% full refund or free re-delivery**.\n\n"
-                "Please share your **Order ID** so we can resolve this for you immediately!"
+                "If your delivery arrives with a broken tamper seal or damaged packaging, please do not consume the food — "
+                "share your **Order ID** for an **immediate 100% full refund or free re-delivery**."
             )
 
         # Delivery delays & compensation
         if any(w in q_lower for w in ["late", "delay", "time", "how long", "weather", "traffic"]):
             return (
-                "We are committed to getting your meals to you hot, fresh, and on time:\n\n"
-                "• If your delivery is delayed past the estimated arrival window due to kitchen or courier delays, you may be eligible for delay compensation or delivery fee credits.\n"
-                "• In cases of severe weather, rain, or high traffic, our delivery estimates adjust dynamically to prioritize rider safety while keeping you informed.\n\n"
-                "If your current delivery is running late, share your **Order ID** and I'll check live tracking for you!"
+                "Orders delayed past the estimated window may qualify for delay compensation or fee credits, while severe weather adjusts estimates "
+                "for rider safety — share your **Order ID** for live tracking."
             )
 
         # Duplicate payments / Billing issues
         if any(w in q_lower for w in ["duplicate", "debited twice", "payment", "charged twice"]):
             return (
-                "If you experienced an unexpected payment charge or duplicate deduction:\n\n"
-                "• If an order failed to generate while money was deducted, or if you were charged twice, an **automatic 100% refund** is initiated within 3 to 5 business days.\n"
-                "• You can also share your payment transaction reference or Order ID with our team for expedited assistance."
+                "Duplicate payment deductions or failed-order charges receive an **automatic 100% refund** within **3 to 5 business days** — "
+                "share your **Order ID** if you want us to verify it."
             )
 
         # General synthesis from retrieved chunks
         clean_snippets = []
-        for c in chunks[:3]:
+        for c in chunks[:2]:
             text = c.get("text", "")
             lines = []
             for l in text.split("\n"):
                 l_str = l.strip()
-                if not l_str:
-                    continue
-                if l_str.startswith("#"):
+                if not l_str or l_str.startswith("#"):
                     continue
                 if any(hdr in l_str for hdr in ["Document ID:", "Effective Date:", "Version:", "POL-"]):
                     continue
@@ -205,16 +184,11 @@ class RAGPipeline:
                 clean_snippets.append(" ".join(lines))
 
         if clean_snippets:
-            body = "\n\n".join(clean_snippets[:2])
-            return (
-                f"Here is what our customer policy guidelines outline:\n\n"
-                f"{body}\n\n"
-                "If you would like assistance with a specific order, please feel free to share your **Order ID**!"
-            )
+            return Guardrails.enforce_one_line(" ".join(clean_snippets))
 
         return (
-            "I checked our customer service guidelines, but I could not find specific details for that inquiry. "
-            "Please feel free to share your Order ID or ask to connect with a customer care supervisor!"
+            "I checked our policy guidelines, but I don't see specific details for that inquiry — "
+            "please share your Order ID or ask to connect with a support supervisor."
         )
 
 

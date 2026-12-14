@@ -25,6 +25,7 @@ except ImportError:
     SentenceTransformer = None
 
 from google import genai
+from google.genai import types
 from config.settings import settings
 from ingestion.document_loader import DocumentLoader, LoadedDocument
 from ingestion.text_chunker import TextChunker, DocumentChunk
@@ -56,6 +57,7 @@ class VectorStore:
         self.collection_name = collection_name or settings.CHROMA_COLLECTION_NAME
         self.model_name = model_name or settings.EMBEDDING_MODEL_NAME
         self._cached_index: Optional[List[Dict[str, Any]]] = None
+        self._genai_client: Optional[genai.Client] = None
 
         self.embedder = None
         self.client = None
@@ -117,11 +119,17 @@ class VectorStore:
         # Attempt semantic search using Gemini embeddings
         if settings.is_gemini_configured():
             try:
-                client = genai.Client(api_key=settings.GEMINI_API_KEY)
-                res = client.models.embed_content(model="gemini-embedding-001", contents=query)
+                if self._genai_client is None:
+                    self._genai_client = genai.Client(
+                        api_key=settings.GEMINI_API_KEY,
+                        http_options=types.HttpOptions(timeout=15000),
+                    )
+                res = self._genai_client.models.embed_content(model="gemini-embedding-001", contents=query)
                 q_emb = res.embeddings[0].values
                 norm_q = math.sqrt(sum(x * x for x in q_emb))
 
+                # Calibrate threshold for gemini-embedding-001 cosine similarity space
+                effective_threshold = max(similarity_threshold, 0.58)
                 scores = []
                 for item in chunks:
                     c_emb = item.get("embedding", [])
@@ -130,7 +138,7 @@ class VectorStore:
                     dot = sum(x * y for x, y in zip(q_emb, c_emb))
                     norm_c = math.sqrt(sum(y * y for y in c_emb))
                     sim = dot / (norm_q * norm_c) if norm_q and norm_c else 0.0
-                    if sim >= similarity_threshold:
+                    if sim >= effective_threshold:
                         scores.append({
                             "chunk_id": item["chunk_id"],
                             "text": item["text"],
@@ -139,9 +147,8 @@ class VectorStore:
                             "distance": round(float(1.0 - sim), 4)
                         })
 
-                if scores:
-                    scores.sort(key=lambda x: x["similarity"], reverse=True)
-                    return scores[:top_k]
+                scores.sort(key=lambda x: x["similarity"], reverse=True)
+                return scores[:top_k]
             except Exception as e:
                 print(f"[VectorStore] Gemini embedding search fallback: {e}")
 

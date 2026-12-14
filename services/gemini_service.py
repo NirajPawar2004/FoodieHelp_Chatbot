@@ -28,7 +28,10 @@ class GeminiService:
         """Initialize the Google Gen AI client if API key is present."""
         if self.api_key and settings.is_gemini_configured():
             try:
-                self._client = genai.Client(api_key=self.api_key)
+                self._client = genai.Client(
+                    api_key=self.api_key,
+                    http_options=types.HttpOptions(timeout=20000),
+                )
             except Exception as e:
                 print(f"[GeminiService] Warning: Failed to initialize genai.Client: {e}")
                 self._client = None

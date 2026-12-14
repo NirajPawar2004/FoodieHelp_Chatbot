@@ -149,12 +149,7 @@ def tool_create_ticket(
         "success": True,
         "ticket": ticket.to_dict(),
         "message": (
-            f"🎫 **Support Ticket Created Successfully**\n\n"
-            f"- **Ticket ID:** `{ticket.ticket_id}`\n"
-            f"- **Category:** {ticket.issue_category}\n"
-            f"- **Priority:** {ticket.priority}\n"
-            f"- **Status:** {ticket.status}\n\n"
-            "Our support team has been notified and will review your request."
+            f"🎫 Support Ticket **`{ticket.ticket_id}`** logged under **{ticket.issue_category}** (Priority: {ticket.priority}, Status: {ticket.status}) — our team will review it shortly."
         )
     }
 

@@ -109,3 +109,20 @@ def test_in_scope_food_and_restaurant_queries():
     assert len(resp_policy.content) > 20
     assert "missing" in resp_policy.content.lower() or "refund" in resp_policy.content.lower()
 
+
+def test_one_line_response_format():
+    """Verify that chatbot responses strictly stay on 1 concise line grounded in context."""
+    queries = [
+        "Where is my order ORD1001?",
+        "What is your cancellation policy?",
+        "What happens if the tamper seal is broken?",
+        "An item was missing from my order ORD1021. Can I get a refund?",
+        "What is metals",
+        "Hi",
+        "Connect me to a human support executive"
+    ]
+    for q in queries:
+        resp = agent_orchestrator.process_message(user_message=q, customer_id="CUST001")
+        assert "\n" not in resp.content, f"Found newline for '{q}': {resp.content!r}"
+        assert len(resp.content.strip()) > 0
+

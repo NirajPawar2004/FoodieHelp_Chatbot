@@ -6,6 +6,7 @@ Centralizes application settings, file paths, model configurations, and environm
 from __future__ import annotations
 
 import os
+from typing import Optional
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -19,7 +20,8 @@ load_dotenv(dotenv_path=BASE_DIR / ".env", override=False)
 class Settings:
     """Application-wide settings with fallback defaults."""
 
-    # Serverless (Netlify, Vercel, AWS Lambda) detection
+    # Persistent data directory (Embarko sets DATA_DIR) & Serverless detection
+    DATA_DIR_ENV: Optional[str] = os.getenv("DATA_DIR")
     IS_SERVERLESS: bool = (
         os.getenv("VERCEL") == "1"
         or os.getenv("NETLIFY") == "true"
@@ -33,7 +35,10 @@ class Settings:
     KNOWLEDGE_BASE_DIR: Path = BASE_DIR / os.getenv("KNOWLEDGE_BASE_DIR", "data/knowledge_base")
     PRECOMPUTED_INDEX_FILE: Path = DATA_DIR / "knowledge_base_index.json"
 
-    if IS_SERVERLESS:
+    if DATA_DIR_ENV:
+        DATABASE_PATH: Path = Path(DATA_DIR_ENV) / "foodiehelp.db"
+        CHROMA_PERSIST_DIR: Path = Path(DATA_DIR_ENV) / "chroma_db"
+    elif IS_SERVERLESS:
         DATABASE_PATH: Path = Path("/tmp/foodiehelp.db")
         CHROMA_PERSIST_DIR: Path = Path("/tmp/chroma_db")
     else:
@@ -53,7 +58,7 @@ class Settings:
 
     # LLM Settings (Configurable via GEMINI_MODEL env var)
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
-    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash").strip()
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
     GEMINI_TEMPERATURE: float = 0.2
 
     @classmethod
@@ -61,7 +66,7 @@ class Settings:
         """Reload configuration from disk (.env)."""
         load_dotenv(dotenv_path=cls.BASE_DIR / ".env", override=True)
         cls.GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-        cls.GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash").strip()
+        cls.GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
         cls.SIMILARITY_THRESHOLD = float(os.getenv("SIMILARITY_THRESHOLD", "0.35"))
         cls.TOP_K_CHUNKS = int(os.getenv("TOP_K_CHUNKS", "4"))
 

@@ -92,13 +92,7 @@ class TicketService:
             "status": ticket.status,
             "priority": ticket.priority,
             "message": (
-                f"🤝 **Human Support Escalation Initiated**\n\n"
-                f"I have transferred your case to our Senior Customer Support Team.\n\n"
-                f"- **Ticket ID:** `{ticket.ticket_id}`\n"
-                f"- **Status:** `{ticket.status}` (Priority: {ticket.priority})\n"
-                f"- **Reason:** {reason}\n\n"
-                "A human customer support executive will review your order details and contact you shortly. "
-                "You can track this ticket anytime using your Ticket ID."
+                f"🤝 Escalated your case to Senior Customer Support under Ticket **`{ticket.ticket_id}`** (`{ticket.status}`, Priority: {ticket.priority}) — a human specialist will reach out shortly."
             )
         }
 

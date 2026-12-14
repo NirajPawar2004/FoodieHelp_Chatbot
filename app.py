@@ -62,8 +62,14 @@ async def customer_support_home(request: Request):
     return templates.TemplateResponse(request=request, name="index.html")
 
 
+@app.get("/health")
+def health_check():
+    """Lightweight health check endpoint for platform probes."""
+    return {"status": "ok"}
+
+
 @app.post("/api/chat")
-async def chat_endpoint(req: ChatRequest):
+def chat_endpoint(req: ChatRequest):
     """
     Chat endpoint:
     Processes customer inquiries, order tracking, cancellations, and policy queries.
@@ -85,7 +91,7 @@ async def chat_endpoint(req: ChatRequest):
 
 
 @app.get("/api/orders/{order_id}")
-async def lookup_order(order_id: str):
+def lookup_order(order_id: str):
     """Look up order details by Order ID."""
     clean_id = order_id.strip().upper()
     order = get_order_by_id(clean_id)
@@ -102,5 +108,8 @@ async def lookup_order(order_id: str):
 
 
 if __name__ == "__main__":
-    print("\n[*] Starting FoodieHelp Customer Support on http://127.0.0.1:8000 ...")
-    uvicorn.run("app:app", host="127.0.0.1", port=8000, reload=False)
+    import os
+    port = int(os.environ.get("PORT", "8000"))
+    host = "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1"
+    print(f"\n[*] Starting FoodieHelp Customer Support on http://{host}:{port} ...")
+    uvicorn.run("app:app", host=host, port=port, reload=False)

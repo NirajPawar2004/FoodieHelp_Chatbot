@@ -162,8 +162,7 @@ class OrderService:
                 refund_percentage=0.0,
                 refund_amount=0.0,
                 message=(
-                    f"Order {clean_order_id} cannot be cancelled because it is already **Out for Delivery**. "
-                    "Our delivery partner is already on the road with your meal."
+                    f"Order {clean_order_id} cannot be cancelled because it is already **Out for Delivery** — contact us after delivery if you need assistance."
                 )
             )
 
@@ -176,8 +175,7 @@ class OrderService:
                 refund_percentage=0.0,
                 refund_amount=0.0,
                 message=(
-                    f"Order {clean_order_id} cannot be cancelled because it has already been **Delivered**. "
-                    "If you experienced an issue with missing or wrong food, please request a refund or raise a support ticket."
+                    f"Order {clean_order_id} cannot be cancelled because it has already been **Delivered** — share any missing or wrong item issue to check refund eligibility."
                 )
             )
 
@@ -218,9 +216,7 @@ class OrderService:
                 refund_percentage=refund_pct,
                 refund_amount=refund_amt,
                 message=(
-                    f"{policy_notice}\n\n"
-                    f"⚠️ **Confirmation Required:** Do you want to proceed with cancelling order **{clean_order_id}**? "
-                    "Please reply with **'Confirm Cancel'** or click the confirmation button."
+                    f"{policy_notice} ⚠️ **Confirmation Required:** Reply **'Confirm Cancel'** or click confirm to cancel **{clean_order_id}**."
                 )
             )
 
@@ -248,11 +244,7 @@ class OrderService:
             refund_percentage=refund_pct,
             refund_amount=refund_amt,
             message=(
-                f"✅ **Order {clean_order_id} has been successfully cancelled.**\n\n"
-                f"- **Previous Stage:** {current_status}\n"
-                f"- **Refund Entitlement:** {refund_pct:.0f}% (₹{refund_amt:.2f})\n"
-                f"- **Refund Destination:** Original payment method ({order.payment_method})\n"
-                f"- **Cancellation Time:** {now_str}"
+                f"✅ Order **{clean_order_id}** (previously {current_status}) has been cancelled for a **{refund_pct:.0f}% refund (₹{refund_amt:.2f})** to {order.payment_method} (at {now_str})."
             ),
             cancelled_at=now_str
         )

@@ -204,20 +204,16 @@ class AgentOrchestrator:
                     suggested_replies=["View my recent orders", "What is your delivery policy?"]
                 )
 
-            msg = (
-                f"📦 **Order Status for #{status_data['order_id']}**\n\n"
-                f"- **Restaurant:** {status_data['restaurant_name']}\n"
-                f"- **Status:** `{status_data['order_status']}`\n"
-                f"- **Total Amount:** ₹{status_data['order_amount']:.2f}\n"
-                f"- **Estimated Delivery:** {status_data['estimated_delivery_time']}\n"
-                f"- **Order Placed At:** {status_data['order_date_time']}\n\n"
-            )
-
-            if status_data["order_status"] in ["Placed", "Preparing"]:
-                msg += "💡 *Tip: This order is currently in the kitchen and can still be modified or cancelled if needed.*"
-
             return AgentResponse(
-                content=msg,
+                content=(
+                    f"📦 Order **#{status_data['order_id']}** ({status_data['restaurant_name']}) is **`{status_data['order_status']}`** "
+                    f"— ₹{status_data['order_amount']:.2f}, ETA: {status_data['estimated_delivery_time']}"
+                    + (
+                        " (still in the kitchen and eligible for cancellation)."
+                        if status_data["order_status"] in ["Placed", "Preparing"]
+                        else f" (placed {status_data['order_date_time']})."
+                    )
+                ),
                 action_taken="Order Status Lookup",
                 tool_used="tool_get_order_status",
                 tool_data=status_data,
@@ -235,17 +231,15 @@ class AgentOrchestrator:
                 suggested_replies=["What can you do?", "What is your delivery policy?"]
             )
 
-        latest_orders = orders[:4]
-        lines = [f"Here are your latest orders ({len(orders)} total on file):\n"]
-        for o in latest_orders:
-            lines.append(
-                f"- **{o['order_id']}**: {o['restaurant_name']} — "
-                f"**₹{o['order_amount']:.2f}** (`{o['order_status']}`) [{o['order_date_time'][:16]}]"
-            )
-        lines.append("\nYou can ask me to track or check details for any of these Order IDs!")
-
+        latest_orders = orders[:3]
+        summary_items = ", ".join(
+            f"**{o['order_id']}** ({o['restaurant_name']}, `{o['order_status']}`, ₹{o['order_amount']:.2f})"
+            for o in latest_orders
+        )
         return AgentResponse(
-            content="\n".join(lines),
+            content=(
+                f"You have {len(orders)} orders on file ({summary_items}) — share an Order ID to track, cancel, or check refund eligibility."
+            ),
             action_taken="Customer Orders Listing",
             tool_used="tool_get_customer_orders",
             tool_data={"count": len(orders)},
@@ -275,8 +269,7 @@ class AgentOrchestrator:
                 first_status = first["order_status"] if isinstance(first, dict) else first.order_status
                 return AgentResponse(
                     content=(
-                        f"Which order would you like to cancel? Your most recent order is **{first_id}** "
-                        f"(Status: `{first_status}`). Please specify the Order ID."
+                        f"Your most recent order **{first_id}** is `{first_status}` — specify an Order ID in Placed or Preparing stage to cancel."
                     ),
                     action_taken="Order Identification Needed",
                     suggested_replies=[f"Cancel {first_id}"]
@@ -343,9 +336,7 @@ class AgentOrchestrator:
                 id_list_str = ", ".join(f"`{oid}`" for oid in recent_ids)
                 return AgentResponse(
                     content=(
-                        f"I'd be happy to help you with your refund! Could you please share your **Order ID**? "
-                        f"(Your recent orders on file include: {id_list_str}). "
-                        f"Please also let me know what went wrong with the meal so I can assist you right away."
+                        f"Please share your **Order ID** (recent orders: {id_list_str}) and what happened with your meal so I can check refund eligibility."
                     ),
                     action_taken="Refund Assistance - Order ID Needed",
                     suggested_replies=[f"Refund for {recent_ids[0]}", "What is your refund policy?", "Speak to a human"]
@@ -372,15 +363,11 @@ class AgentOrchestrator:
 
         if eligible:
             content = (
-                f"Good news! Your order **{order_id}** is eligible for a refund of **₹{refund_amt:.2f}** ({eval_res.get('refund_percentage', 0):.0f}%).\n\n"
-                f"**Details:** {clean_reason}\n\n"
-                "We have initiated this refund to your original payment method. The credit typically reflects within 3 to 5 business days."
+                f"Order **{order_id}** qualifies for a **₹{refund_amt:.2f} ({eval_res.get('refund_percentage', 0):.0f}%)** refund ({clean_reason}), credited in 3 to 5 business days."
             )
         else:
             content = (
-                f"I checked order **{order_id}** for you, but unfortunately it isn't eligible for an automated refund at this time.\n\n"
-                f"**Details:** {clean_reason}\n\n"
-                "If you feel this is in error or have additional photos or details to share, please let me know and I will gladly connect you with a customer support supervisor to review your request."
+                f"Order **{order_id}** isn't eligible for an automated refund ({clean_reason}) — let me know if you'd like a supervisor to review it."
             )
 
         return AgentResponse(
@@ -466,15 +453,7 @@ class AgentOrchestrator:
     def _handle_greeting(self, customer_id: str) -> AgentResponse:
         """Provide a warm, natural customer welcome."""
         content = (
-            "Hello! Welcome to **FoodieHelp Customer Support** 👋\n\n"
-            "I'm here to help you exclusively with your food orders, partner restaurants, refunds, and delivery policies! You can ask me to:\n"
-            "• **Track an Order:** Check live kitchen preparation or delivery status.\n"
-            "• **Restaurant & Menu Inquiries:** Explore partner restaurants and meal details.\n"
-            "• **Cancel an Order:** Inquire about cancellation options and refund amounts.\n"
-            "• **Report Issues & Refunds:** Get help with missing items, wrong dishes, or food quality.\n"
-            "• **Delivery & Safety Policies:** Learn about packaging, tamper seals, delivery guarantees, or refund rules.\n"
-            "• **Talk to an Agent:** Connect with a human customer support specialist.\n\n"
-            "How can I assist you with your food order today?"
+            "Hello! Welcome to **FoodieHelp Support** — share your Order ID or ask about food orders, restaurants, refunds, cancellations, or delivery policies."
         )
         return AgentResponse(
             content=content,
@@ -500,6 +479,7 @@ class AgentOrchestrator:
                 "general trivia, coding, or non-food subjects like 'What is metals?'):\n"
                 "You MUST politely state that as FoodieHelp AI, you are dedicated exclusively to food, restaurants, orders, refunds, and delivery policies, and cannot assist with external topics.\n"
                 "Do NOT answer the external question. Guide the user back to how you can assist them with food, restaurants, refunds, or policies.\n"
+                "STRICT FORMAT RULE: Always respond in ONE single concise line (one short sentence with NO newline characters, NO bullets, and NO extra lines).\n"
                 "Never mention internal document filenames, chunk IDs, or policy rule codes."
             )
             prompt = f"User asked: \"{clean_msg}\""
@@ -510,7 +490,7 @@ class AgentOrchestrator:
             )
             if res["success"]:
                 return AgentResponse(
-                    content=res["content"],
+                    content=self.guardrails.enforce_one_line(res["content"]),
                     action_taken="Customer Support Inquiry",
                     sources=[],
                     suggested_replies=["Track my order", "What is your refund policy?", "View my recent orders"]
@@ -519,10 +499,8 @@ class AgentOrchestrator:
         # Offline fallback for out-of-scope or general queries
         return AgentResponse(
             content=(
-                "I am **FoodieHelp AI Assistant**, dedicated exclusively to assisting you with **food orders**, "
-                "**partner restaurants**, **refunds**, **order cancellations**, and **company policies** (such as delivery, packaging, and safety).\n\n"
-                "I cannot answer external or non-food-related questions. "
-                "Please let me know how I can help you with your food order, restaurant, or delivery today!"
+                "I am **FoodieHelp AI Assistant**, dedicated exclusively to food orders, restaurants, refunds, cancellations, and delivery policies — "
+                "please ask a food or order-related question."
             ),
             action_taken="Support Inquiry",
             sources=[],
