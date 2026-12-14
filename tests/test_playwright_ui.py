@@ -149,6 +149,20 @@ def test_51_to_65_frontend_reliability_and_cards(live_server_url):
         assert "STALE_REPLY_SHOULD_NOT_APPEAR" not in new_conv_text
         page.unroute("**/api/chat")
 
+        # Interrupted conversation reopened via History must NOT retain 'FoodieHelp is checking' typing indicator
+        page.locator("#historyBtn").click()
+        history_items = page.locator(".history-item")
+        assert history_items.count() >= 2
+        history_items.nth(1).click()
+        page.wait_for_timeout(300)
+        assert page.locator(".typing-dots").count() == 0
+        assert "FoodieHelp is checking" not in page.locator("#messagesContainer").inner_text()
+        page.reload(wait_until="networkidle")
+        assert page.locator(".typing-dots").count() == 0
+        assert "FoodieHelp is checking" not in page.locator("#messagesContainer").inner_text()
+        page.locator("#newConvBtn").click()
+        page.wait_for_timeout(200)
+
         # QA-54 & QA-55: Connection failure & API timeout (504) show Retry button, and Retry succeeds when recovered
         page.route("**/api/chat", lambda route: route.abort())
         page.locator("#chatInput").fill("Status of ORD1021")

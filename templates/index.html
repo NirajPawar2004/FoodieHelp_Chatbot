@@ -931,6 +931,13 @@
       return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     }
 
+    function stripTypingPlaceholders(conv) {
+      if (conv && Array.isArray(conv.messages)) {
+        conv.messages = conv.messages.filter(m => !m.isTyping);
+      }
+      return conv;
+    }
+
     function loadStoredConversations() {
       try {
         const raw = localStorage.getItem(STORAGE_CONVS_KEY);
@@ -940,7 +947,7 @@
         const cleaned = {};
         for (const [cid, conv] of Object.entries(parsed)) {
           if (conv && (!conv.updatedAt || (now - conv.updatedAt) <= RETENTION_MS)) {
-            cleaned[cid] = conv;
+            cleaned[cid] = stripTypingPlaceholders(conv);
           }
         }
         return cleaned;
@@ -951,7 +958,15 @@
 
     function persistConversations() {
       try {
-        localStorage.setItem(STORAGE_CONVS_KEY, JSON.stringify(conversations));
+        const sanitized = {};
+        for (const [cid, conv] of Object.entries(conversations)) {
+          if (!conv) continue;
+          sanitized[cid] = {
+            ...conv,
+            messages: (conv.messages || []).filter(m => !m.isTyping)
+          };
+        }
+        localStorage.setItem(STORAGE_CONVS_KEY, JSON.stringify(sanitized));
         localStorage.setItem(STORAGE_ACTIVE_KEY, activeConversationId);
       } catch {
         // Ignore storage quota issues safely
@@ -1372,13 +1387,16 @@
         const announcer = document.getElementById("srAnnouncer");
         if (announcer) announcer.textContent = `FoodieHelp: ${data.content}`;
       } catch (err) {
+        if (conversations[targetConvId]) {
+          conversations[targetConvId].messages = (conversations[targetConvId].messages || []).filter(m => m.id !== typingId && !m.isTyping);
+          persistConversations();
+        }
         if (err && err.name === "AbortError" && targetConvId !== activeConversationId) {
           return;
         }
         if (targetConvId !== activeConversationId || reqId !== activeRequestId) {
           return;
         }
-        conv.messages = conv.messages.filter(m => m.id !== typingId);
         const message = (err && err.name === "AbortError")
           ? "Request timed out — please check your connection and retry."
           : (err && err.message ? err.message : "Temporary connection error — please try again.");
@@ -1405,6 +1423,9 @@
       if (activeController) {
         activeController.abort();
         activeController = null;
+      }
+      if (conversations[prevConvId]) {
+        stripTypingPlaceholders(conversations[prevConvId]);
       }
       activeRequestId = null;
       isSending = false;
@@ -1443,15 +1464,17 @@
           const firstUser = (c.messages || []).find(m => m.role === "user");
           const preview = firstUser ? firstUser.content : "New Conversation";
           const dt = new Date(c.updatedAt || Date.now()).toLocaleString();
+          const visibleCount = (c.messages || []).filter(m => !m.isTyping).length;
           btn.innerHTML = `
             <div style="font-weight:700;font-size:13px;color:#1F2937;">${escapeHtml(preview.slice(0, 70))}</div>
-            <div style="font-size:11px;color:#6B7280;margin-top:3px;">${c.messages.length} messages • ${escapeHtml(dt)}</div>
+            <div style="font-size:11px;color:#6B7280;margin-top:3px;">${visibleCount} messages • ${escapeHtml(dt)}</div>
           `;
           btn.addEventListener("click", () => {
             if (activeController) {
               activeController.abort();
               activeController = null;
             }
+            Object.values(conversations).forEach(stripTypingPlaceholders);
             activeRequestId = null;
             isSending = false;
             document.getElementById("sendBtn").disabled = false;

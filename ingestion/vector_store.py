@@ -155,25 +155,67 @@ class VectorStore:
                         })
 
                 scores.sort(key=lambda x: x["similarity"], reverse=True)
-                return scores[:top_k]
+                if scores:
+                    return scores[:top_k]
             except Exception as e:
                 print(f"[VectorStore] Gemini embedding search fallback: {e}")
 
-        # Offline / Lexical Token Overlap fallback (normalize multilingual Hindi/Hinglish anchors cleanly)
+        # Offline / Lexical Token Overlap fallback (stopword-filtered, stem-normalized, source-aware)
         from services.language_service import language_service
         normalized_query = language_service.normalize_for_nlu(query)
-        q_words = set(re.findall(r"[a-z0-9]+", normalized_query)) | set(re.findall(r"\w+", query.lower()))
+        raw_q = f"{normalized_query} {query.lower()}"
+        stopwords = {
+            "what", "is", "your", "the", "a", "an", "can", "i", "get", "for", "and",
+            "or", "do", "you", "how", "in", "on", "of", "to", "was", "were", "are",
+            "am", "still", "if", "has", "have", "had", "only", "been", "my", "about",
+            "tell", "me", "please", "it", "its", "there", "that", "this", "with",
+            "from", "by", "as", "be", "at", "all", "one", "ago", "when", "does",
+            "will", "would", "could", "should", "they", "we", "our", "any", "some",
+        }
+        stem_map = {
+            "policies": "policy", "refunds": "refund", "refunded": "refund",
+            "deliveries": "delivery", "delivered": "delivery", "arrived": "arrive",
+            "arriving": "arrive", "items": "item", "days": "day", "hours": "hour",
+            "hrs": "hour", "eligible": "eligibility", "complaints": "complaint",
+            "cancelled": "cancel", "cancelling": "cancel", "cancellations": "cancel",
+            "tampered": "tamper", "seals": "seal", "sealed": "seal",
+            "damaged": "damage", "spoiled": "spoil", "spilled": "spill",
+            "missing": "miss", "two": "2", "forty": "40", "eight": "8",
+            "twenty": "20", "four": "4",
+        }
+
+        def _lex_tokens(text_val: str, drop_stop: bool = False) -> set:
+            raw_toks = re.findall(r"[a-z0-9]+", text_val.lower())
+            mapped = {stem_map.get(t, t[:-1] if len(t) > 4 and t.endswith("s") and not t.endswith("ss") else t) for t in raw_toks}
+            return {t for t in mapped if (not drop_stop or t not in stopwords) and (len(t) > 1 or t.isdigit())}
+
+        q_words = _lex_tokens(raw_q, drop_stop=True)
+        if not q_words:
+            q_words = _lex_tokens(raw_q, drop_stop=False)
+        if not q_words:
+            return []
+
+        lexical_cutoff = min(float(similarity_threshold), 0.25)
         scores = []
         for item in chunks:
             text = item.get("text", "")
-            c_words = set(re.findall(r"\w+", text.lower()))
-            common = q_words.intersection(c_words)
-            sim = len(common) / (math.sqrt(len(q_words)) * math.sqrt(len(c_words))) if q_words and c_words else 0.0
-            if sim >= similarity_threshold:
+            meta = item.get("metadata", {}) or {}
+            src_name = str(meta.get("source", "")).replace("_", " ").replace(".", " ")
+            c_words = _lex_tokens(text)
+            src_words = _lex_tokens(src_name)
+            all_chunk_words = c_words | src_words
+            matched = q_words.intersection(all_chunk_words)
+            if not matched:
+                continue
+            coverage = len(matched) / len(q_words)
+            density = len(matched) / max(1.0, math.log2(len(all_chunk_words) + 2))
+            src_bonus = 0.12 if q_words.intersection(src_words) else 0.0
+            sim = min(1.0, 0.78 * coverage + 0.15 * density + src_bonus)
+            if sim >= lexical_cutoff:
                 scores.append({
                     "chunk_id": item["chunk_id"],
                     "text": text,
-                    "metadata": item.get("metadata", {}),
+                    "metadata": meta,
                     "similarity": round(float(sim), 4),
                     "distance": round(float(1.0 - sim), 4)
                 })

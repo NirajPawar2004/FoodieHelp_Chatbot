@@ -555,3 +555,80 @@ def test_test9_hindi_502_prevention_slim_mode_and_llm_failure(monkeypatch):
             assert data["language"] == "hi"
             assert isinstance(data["content"], str) and len(data["content"].strip()) > 10
             assert "\n" not in data["content"]
+
+
+def test_railway_offline_slim_policy_queries_and_variations(monkeypatch):
+    """Verify valid policy questions & variations answer from verified policies (never Out-of-Scope) even when Gemini/ChromaDB are unavailable."""
+    from agent.tools import rag_pipeline
+    from ingestion.vector_store import VectorStore
+
+    rag_pipeline.retriever.clear_cache()
+    vs = VectorStore()
+    vs._query_embed_cache.clear()
+    monkeypatch.setattr(vs, "collection", None)
+    monkeypatch.setattr(vs, "embedder", None)
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(rag_pipeline.llm_service, "is_available", lambda: False)
+    monkeypatch.setattr("agent.orchestrator.gemini_service.is_available", lambda: False)
+
+    orch = AgentOrchestrator()
+    cases = [
+        ("Can I get a refund for a missing item after 48 hours?", ["24", "hour"]),
+        ("If an item was left out 48 hrs ago, can I get my money back?", ["24", "hour"]),
+        ("My delivery arrived two days ago and one item was missing. Am I still eligible for a refund?", ["48.0", "24"]),
+        ("I received my order two days back without dessert — refund possible?", ["48.0", "24"]),
+        ("What is your food safety and tamper seal policy?", ["tamper", "seal"]),
+        ("What should I do if packaging seal is broken or food seems unsafe?", ["seal", "4"]),
+        ("What is your delivery policy?", ["25", "45", "delivery"]),
+        ("How long does standard delivery take and what if it is delayed?", ["25", "45"]),
+    ]
+    for idx, (query, expected_terms) in enumerate(cases):
+        chunks = vs.search(query, top_k=settings.TOP_K_CHUNKS, similarity_threshold=settings.SIMILARITY_THRESHOLD)
+        assert len(chunks) >= 1, f"Expected precomputed lexical chunks for: {query}"
+        resp = orch.process_message(query, "CUST001", session_id="s-rw-off", conversation_id=f"c-rw-{idx}")
+        assert resp.intent != "Out-of-Scope Query", f"Misclassified valid policy query as Out-of-Scope: {query} -> {resp.content}"
+        low = resp.content.lower()
+        assert any(t in low for t in expected_terms), f"Expected one of {expected_terms} in {resp.content!r}"
+
+    # Verify unrelated queries still return Out-of-Scope cleanly in offline slim mode
+    r_oos = orch.process_message("What is metals?", "CUST001", session_id="s-rw-off", conversation_id="c-rw-oos")
+    assert r_oos.intent == "Out-of-Scope Query"
+
+
+def test_order_listing_explains_recent_3_of_4_and_volume_redeploy_preserves_records(tmp_path, monkeypatch):
+    """Verify 4-orders listing explains showing 3 most recent, and RAILWAY_VOLUME_MOUNT_PATH preserves DB rows across redeploy boots."""
+    vol_dir = tmp_path / "railway_vol"
+    monkeypatch.setenv("RAILWAY_VOLUME_MOUNT_PATH", str(vol_dir))
+    vol_db = vol_dir / "foodiehelp.db"
+    monkeypatch.setattr(settings, "DATA_DIR_ENV", str(vol_dir))
+    monkeypatch.setattr(settings, "DATABASE_PATH", vol_db)
+
+    init_db(vol_db)
+    seed_database(db_path=vol_db, force_reseed=False)
+    # Modify an existing order and insert a custom ticket simulating live usage on volume
+    update_order_status("ORD1001", "Cancelled", cancellation_reason="User cancelled on Railway")
+    with get_connection(vol_db) as conn:
+        conn.execute(
+            """
+            INSERT INTO support_tickets (
+                ticket_id, customer_id, order_id, issue_category, description,
+                priority, status, created_at
+            ) VALUES ('TIK-9099', 'CUST001', 'ORD1021', 'Missing Item', 'Missing dessert persisted across restart', 'Medium', 'OPEN', '2026-12-14 18:00:00')
+            """
+        )
+        conn.commit()
+
+    # Simulate container redeploy startup (init_db + seed_database(force_reseed=False))
+    init_db(vol_db)
+    seed_database(db_path=vol_db, force_reseed=False)
+
+    assert get_order_by_id("ORD1001", vol_db).order_status == "Cancelled"
+    with get_connection(vol_db) as conn:
+        t_row = conn.execute("SELECT description FROM support_tickets WHERE ticket_id='TIK-9099'").fetchone()
+    assert t_row is not None and "persisted across restart" in t_row["description"]
+
+    orch = AgentOrchestrator()
+    r_list = orch.process_message("Show my recent orders", "CUST001", session_id="s-vol", conversation_id="c-vol")
+    assert "4" in r_list.content
+    assert "3 most recent" in r_list.content.lower()
+    assert len(r_list.cards) == 3

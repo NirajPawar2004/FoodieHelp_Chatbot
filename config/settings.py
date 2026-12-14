@@ -20,8 +20,8 @@ load_dotenv(dotenv_path=BASE_DIR / ".env", override=False)
 class Settings:
     """Application-wide settings with fallback defaults."""
 
-    # Persistent data directory (Embarko sets DATA_DIR) & Serverless detection
-    DATA_DIR_ENV: Optional[str] = os.getenv("DATA_DIR")
+    # Persistent data directory (Railway Volume / DATA_DIR) & Serverless detection
+    DATA_DIR_ENV: Optional[str] = os.getenv("DATA_DIR") or os.getenv("RAILWAY_VOLUME_MOUNT_PATH")
     IS_SERVERLESS: bool = (
         os.getenv("VERCEL") == "1"
         or os.getenv("NETLIFY") == "true"

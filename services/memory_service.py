@@ -110,16 +110,33 @@ class ConversationMemoryService:
 
     @staticmethod
     def extract_elapsed_hours(text: str) -> Optional[float]:
-        """Parse time elapsed expressions such as '2 hours', '48 hrs', '30 minutes', '2 ghante'."""
+        """Parse numeric or spelled-out time expressions such as '2 hours', 'two days ago', '48 hrs', '30 minutes'."""
         if not text:
             return None
-        m_hr = re.search(r"(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|hr|ghante|ghanta|घंटे)\b", text, re.IGNORECASE)
+        normalized = text.lower()
+        word_nums = [
+            (r"\btwenty[\s-]+four\b", "24"),
+            (r"\bforty[\s-]+eight\b", "48"),
+            (r"\bseventy[\s-]+two\b", "72"),
+            (r"\bhalf\s+an\s+hour\b", "30 minutes"),
+            (r"\b(?:one|an|a)\s+(?=hour|hr|day|minute|min)\b", "1 "),
+            (r"\btwo\b", "2"),
+            (r"\bthree\b", "3"),
+            (r"\bfour\b", "4"),
+            (r"\bfive\b", "5"),
+            (r"\bsix\b", "6"),
+            (r"\btwelve\b", "12"),
+        ]
+        for pat, rep in word_nums:
+            normalized = re.sub(pat, rep, normalized)
+
+        m_hr = re.search(r"(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|hr|ghante|ghanta|घंटे)\b", normalized, re.IGNORECASE)
         if m_hr:
             return float(m_hr.group(1))
-        m_min = re.search(r"(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|min|minute|मिनट)\b", text, re.IGNORECASE)
+        m_min = re.search(r"(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|min|minute|मिनट)\b", normalized, re.IGNORECASE)
         if m_min:
             return round(float(m_min.group(1)) / 60.0, 2)
-        m_day = re.search(r"(\d+(?:\.\d+)?)\s*(?:days?|din|दिन)\b", text, re.IGNORECASE)
+        m_day = re.search(r"(\d+(?:\.\d+)?)\s*(?:days?|din|दिन)\b", normalized, re.IGNORECASE)
         if m_day:
             return float(m_day.group(1)) * 24.0
         return None

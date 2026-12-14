@@ -43,6 +43,7 @@ from database.db import (
 from database.seed import seed_database
 from ingestion.vector_store import VectorStore, index_directory
 from agent.orchestrator import agent_orchestrator
+from services.gemini_service import gemini_service
 from services.order_service import ORDER_NOT_IN_ACCOUNT_MSG
 from services.order_state_service import build_order_view
 from services.ticket_service import ticket_service
@@ -195,6 +196,8 @@ def health_check():
             "database": "ok",
             "knowledge_base_chunks": kb_count,
             "demo_mode": True,
+            "ai_provider_configured": gemini_service.is_available(),
+            "storage_mode": "volume" if settings.DATA_DIR_ENV else "local",
         }
     except Exception as e:
         logger.error(f"Health check failed: {redact_sensitive_text(str(e))}")

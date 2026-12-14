@@ -131,7 +131,9 @@ class RAGPipeline:
         lang: str = "en",
     ) -> str:
         """Deterministic concise 1-line fallback strictly grounded in verified policy text."""
+        from services.memory_service import memory_service
         q_lower = f"{question} {category_hint or ''}".lower()
+        elapsed_hours = memory_service.extract_elapsed_hours(question)
 
         if any(w in q_lower for w in ["cancel", "cancellation"]):
             return language_service.localize_template(
@@ -142,6 +144,13 @@ class RAGPipeline:
             )
 
         if any(w in q_lower for w in ["missing_item", "missing item", "missing food", "item was missing", "missing"]):
+            if elapsed_hours is not None and elapsed_hours > 24.0:
+                return language_service.localize_template(
+                    f"At **{elapsed_hours:.1f} hours**, a **missing item** claim exceeds our **24-hour** post-delivery reporting window and is not eligible for an automatic refund — share your **Order ID** if you need supervisor review.",
+                    f"**{elapsed_hours:.1f} घंटे** के बाद गायब आइटम की रिपोर्ट हमारी **24 घंटे** की सीमा से अधिक है, इसलिए यह स्वतः रिफंड के लिए पात्र नहीं है — समीक्षा के लिए अपना **Order ID** दें।",
+                    f"**{elapsed_hours:.1f} hours** ke baad missing item claim hamari **24-hour** limit se zyada hai, isliye auto-refund eligible nahi hai — review ke liye **Order ID** share karein.",
+                    lang,
+                )
             return language_service.localize_template(
                 "Missing items reported within **24 hours** of delivery qualify for a **100% refund** (including taxes) in 3 to 5 business days — share your **Order ID** and item name to check eligibility.",
                 "डिलीवरी के **24 घंटे** के भीतर रिपोर्ट किए गए गायब आइटम पर **100% रिफंड** मिलता है — पात्रता जांचने के लिए अपना **Order ID** साझा करें।",
@@ -150,6 +159,13 @@ class RAGPipeline:
             )
 
         if any(w in q_lower for w in ["dietary_violation", "wrong_item", "wrong item", "wrong food", "incorrect", "dietary", "non-veg", "veg"]):
+            if elapsed_hours is not None and elapsed_hours > 24.0 and "dietary" not in q_lower:
+                return language_service.localize_template(
+                    f"At **{elapsed_hours:.1f} hours**, a **wrong item** claim exceeds our **24-hour** reporting window and cannot be auto-refunded.",
+                    f"**{elapsed_hours:.1f} घंटे** के बाद गलत आइटम रिपोर्ट **24 घंटे** की समय-सीमा से अधिक है।",
+                    f"**{elapsed_hours:.1f} hours** ke baad wrong item report **24-hour** window se zyada hai.",
+                    lang,
+                )
             return language_service.localize_template(
                 "Incorrect items reported within 24 hours qualify for a **100% item refund or replacement**, while dietary violations qualify for a **100% full order refund** after sharing your **Order ID**.",
                 "24 घंटे में रिपोर्ट किए गए गलत आइटम पर **100% आइटम रिफंड** और आहार उल्लंघन (non-veg/veg) पर **100% पूरा रिफंड** मिलता है — जांच के लिए **Order ID** दें।",
@@ -158,14 +174,28 @@ class RAGPipeline:
             )
 
         if any(w in q_lower for w in ["tamper", "seal", "packaging", "hygiene", "damage", "spill", "safety", "food_safety", "damaged_food"]):
+            if elapsed_hours is not None and elapsed_hours > 4.0:
+                return language_service.localize_template(
+                    f"Food safety, tamper-seal, and damaged packaging complaints must be reported within **4 hours** of delivery ({elapsed_hours:.1f}h exceeds the auto-refund window) — share your **Order ID** to open a review.",
+                    f"सुरक्षा, सील या पैकेजिंग की शिकायत डिलीवरी के **4 घंटे** के भीतर करनी होती है ({elapsed_hours:.1f}h सीमा से अधिक है) — समीक्षा के लिए **Order ID** दें।",
+                    f"Food safety, tamper seal ya damaged packaging complaint delivery ke **4 hours** mein karni hoti hai ({elapsed_hours:.1f}h se zyada par **Order ID** share karein).",
+                    lang,
+                )
             return language_service.localize_template(
-                "If your order arrives with a broken tamper seal or damaged packaging, do not consume it and share your **Order ID** within 4 hours to evaluate a **100% refund or replacement**.",
-                "यदि सील टूटी हुई हो या पैकेजिंग खराब हो, तो भोजन न करें और जांच के लिए **4 घंटे** में अपना **Order ID** साझा करें।",
-                "Agar tamper seal toota ho ya packaging damaged ho toh khana na khayein aur **4 hours** mein apna **Order ID** share karein.",
+                "If your order arrives with a broken tamper seal or damaged packaging, do not consume it and share your **Order ID** within **4 hours** for safety audit and a **100% refund or replacement**.",
+                "यदि सील टूटी हुई हो या पैकेजिंग खराब हो, तो भोजन न करें और सुरक्षा जांच तथा **100% रिफंड** के लिए **4 घंटे** में अपना **Order ID** साझा करें।",
+                "Agar tamper seal toota ho ya packaging damaged ho toh khana na khayein aur **4 hours** mein **Order ID** share karein.",
                 lang,
             )
 
         if any(w in q_lower for w in ["food_quality", "quality", "stale", "spoiled"]):
+            if elapsed_hours is not None and elapsed_hours > 4.0:
+                return language_service.localize_template(
+                    f"At **{elapsed_hours:.1f} hours**, spoiled or poor-quality food claims exceed our **4-hour** reporting window and are ineligible for an automatic refund.",
+                    f"**{elapsed_hours:.1f} घंटे** के बाद खराब खाने की रिपोर्ट हमारी **4 घंटे** की सीमा से अधिक है।",
+                    f"**{elapsed_hours:.1f} hours** ke baad spoiled food report **4-hour** limit se zyada hai.",
+                    lang,
+                )
             return language_service.localize_template(
                 "Spoiled, stale, or poor-quality food must be reported within **4 hours** of delivery — share your **Order ID** and details to check eligibility.",
                 "खराब या बासी खाने की शिकायत डिलीवरी के **4 घंटे** के भीतर करनी होती है — जांच के लिए अपना **Order ID** साझा करें।",
@@ -173,11 +203,11 @@ class RAGPipeline:
                 lang,
             )
 
-        if any(w in q_lower for w in ["late", "delay", "time", "how long", "weather", "traffic", "delivery_policy", "late_delivery"]):
+        if any(w in q_lower for w in ["delivery policy", "delivery rules", "delivery window", "delivery_policy", "late", "delay", "time", "how long", "weather", "traffic", "late_delivery"]):
             return language_service.localize_template(
-                "Orders delayed past the estimated delivery window may qualify for delay credits or adjusted estimates during severe weather — share your **Order ID** for live tracking.",
-                "अनुमानित समय से अधिक देरी होने पर आप लाइव स्टेटस और नीति सहायता के लिए अपना **Order ID** साझा कर सकते हैं।",
-                "Agar order estimate se late hai toh live status aur policy madad ke liye apna **Order ID** batayein.",
+                "Standard deliveries arrive within **25–45 minutes** (7 km radius, +15–20 mins in peak/weather); delays over 30 minutes past max EDT qualify for an **INR 100 or 10% late coupon** (weather exempt).",
+                "सामान्य डिलीवरी **25–45 मिनट** (7 किमी दायरा; पीक/मौसम में +15–20 मिनट) में होती है; अधिकतम समय से 30+ मिनट देरी पर **INR 100 या 10% कूपन** मिलता है।",
+                "Standard delivery **25–45 minutes** (7 km radius; peak/weather mein +15–20 mins) mein hoti hai; 30+ mins delay par **INR 100 ya 10% coupon** milta hai.",
                 lang,
             )
 

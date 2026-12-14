@@ -410,7 +410,7 @@ class AgentOrchestrator:
         if any(w in norm_msg for w in ["dietary", "non-veg", "meat", "egg", "halal", "jain", "vegan", "non veg"]):
             if any(w in norm_msg for w in ["veg", "vegetarian", "ordered", "instead", "wrong", "non-veg", "meat"]):
                 return "dietary_violation"
-        if any(w in norm_msg for w in ["missing", "didn't get", "did not receive", "not in bag", "left out"]):
+        if any(w in norm_msg for w in ["missing", "didn't get", "didnt get", "did not receive", "not in bag", "left out", "without ", "wasn't delivered", "was not delivered", "not included", "wasn't included"]):
             return "missing_item"
         if any(w in norm_msg for w in ["wrong item", "wrong food", "incorrect item", "incorrect dish", "different dish"]):
             return "wrong_item"
@@ -494,7 +494,10 @@ class AgentOrchestrator:
         personal_action_markers = ["my order", "from ord", "in ord", "ord1", "tik-", "why was it"]
         if any(pm in norm_msg for pm in personal_action_markers):
             return False
-        explicit_policy_terms = ["policy", "policies", "rule", "rules", "faq", "terms", "condition"]
+        explicit_policy_terms = [
+            "policy", "policies", "rule", "rules", "faq", "terms", "condition",
+            "standard delivery", "how long", "what happens",
+        ]
         if (
             memory_service.has_pronoun_or_followup_ref(norm_msg)
             and not any(term in norm_msg for term in explicit_policy_terms)
@@ -728,12 +731,20 @@ class AgentOrchestrator:
             f"**{o['order_id']}** ({o['restaurant_name']}, `{o['order_status']}`, ₹{o['order_amount']:.2f})"
             for o in latest_orders
         )
-        msg = language_service.localize_template(
-            f"You have {len(orders)} orders on file ({summary_items}) — select or share an Order ID to check live details.",
-            f"आपके खाते में {len(orders)} ऑर्डर हैं ({summary_items}) — विवरण जानने के लिए Order ID चुनें या लिखें।",
-            f"Aapke account mein {len(orders)} orders hain ({summary_items}) — details ke liye koi Order ID select ya type karein.",
-            lang,
-        )
+        if len(orders) > len(latest_orders):
+            msg = language_service.localize_template(
+                f"You have {len(orders)} orders on file (showing the {len(latest_orders)} most recent: {summary_items}) — share any specific Order ID to check older or full details.",
+                f"आपके खाते में {len(orders)} ऑर्डर हैं (नवीनतम {len(latest_orders)} दिखाए जा रहे हैं: {summary_items}) — पुराने या अन्य ऑर्डर के लिए Order ID बताएं।",
+                f"Aapke account mein {len(orders)} orders hain (latest {len(latest_orders)} dikhaye ja rahe hain: {summary_items}) — purane orders ke liye Order ID batayein.",
+                lang,
+            )
+        else:
+            msg = language_service.localize_template(
+                f"You have {len(orders)} order(s) on file ({summary_items}) — select or share an Order ID to check live details.",
+                f"आपके खाते में {len(orders)} ऑर्डर हैं ({summary_items}) — विवरण जानने के लिए Order ID चुनें या लिखें।",
+                f"Aapke account mein {len(orders)} orders hain ({summary_items}) — details ke liye koi Order ID select ya type karein.",
+                lang,
+            )
         return AgentResponse(
             content=msg,
             action_taken="Customer Orders Listing",
@@ -892,11 +903,21 @@ class AgentOrchestrator:
             memory.workflow_step = "awaiting_order"
             cust_orders = tool_get_customer_orders(customer_id).get("orders", [])
             recent_ids = [o["order_id"] for o in cust_orders[:3]]
-            if recent_ids:
+            cat_phrase = "refund" if category == "general_refund" else f"{category.replace('_', ' ')} refund"
+            window_limit = 24.0 if category in {"missing_item", "wrong_item"} else (4.0 if category in {"food_quality", "damaged_food", "food_safety"} else None)
+            if elapsed_hours is not None and window_limit is not None and elapsed_hours > window_limit:
+                id_hint = f" (recent: {', '.join(f'`{oid}`' for oid in recent_ids[:2])})" if recent_ids else ""
+                msg = language_service.localize_template(
+                    f"At **{elapsed_hours:.1f} hours**, {category.replace('_', ' ')} claims exceed our **{window_limit:.0f}-hour** reporting window and are not eligible for auto-refund — share your **Order ID**{id_hint} if you need supervisor review.",
+                    f"**{elapsed_hours:.1f} घंटे** के बाद यह शिकायत हमारी **{window_limit:.0f} घंटे** की सीमा से अधिक है — समीक्षा के लिए अपना **Order ID** साझा करें।",
+                    f"**{elapsed_hours:.1f} hours** ke baad yeh complaint hamari **{window_limit:.0f}-hour** limit se zyada hai — review ke liye apna **Order ID** share karein.",
+                    lang,
+                )
+            elif recent_ids:
                 memory.last_db_result = {"recent_order_ids": recent_ids}
                 id_list_str = ", ".join(f"`{oid}`" for oid in recent_ids)
                 msg = language_service.localize_template(
-                    f"Please share your **Order ID** (recent orders: {id_list_str}) so I can verify {category.replace('_', ' ')} refund eligibility.",
+                    f"Please share your **Order ID** (recent orders: {id_list_str}) so I can verify {cat_phrase} eligibility.",
                     f"कृपया अपना **Order ID** साझा करें (हाल के ऑर्डर: {id_list_str}) ताकि मैं रिफंड पात्रता जांच सकूं।",
                     f"Please apna **Order ID** share karein (recent orders: {id_list_str}) taaki main refund eligibility check kar sakun.",
                     lang,
@@ -1224,6 +1245,27 @@ class AgentOrchestrator:
                 suggested_replies=["Track my order", "What is your refund policy?", "Can I cancel my order?"],
             )
 
+        # Deterministic policy fallback when vector retrieval yields no chunks but query concerns a supported policy domain
+        policy_domain_terms = ["policy", "delivery", "refund", "safety", "tamper", "seal", "missing", "wrong", "damaged", "hygiene", "packaging", "cancel", "payment"]
+        if explicit_category or any(t in norm_msg for t in policy_domain_terms):
+            from agent.tools import rag_pipeline
+            cat = explicit_category or ("delivery_policy" if "delivery" in norm_msg else "refund")
+            fallback_ans = rag_pipeline._synthesize_natural_offline_answer(
+                question=clean_msg,
+                chunks=[],
+                category_hint=cat,
+                lang=lang,
+            )
+            return AgentResponse(
+                content=self.guardrails.enforce_one_line(fallback_ans),
+                action_taken="Refund Policy Inquiry" if "refund" in norm_msg else "Policy Guidance",
+                tool_used="tool_search_policies",
+                sources=[],
+                intent="Delivery Policy" if "delivery" in norm_msg else ("Food Safety" if explicit_category == "food_safety" else "Refund Eligibility"),
+                language=lang,
+                suggested_replies=["Track my order", "What is your refund policy?", "Can I cancel my order?"],
+            )
+
         return self._handle_general_query(clean_msg, lang)
 
     def _handle_ticket_status(self, ticket_id: str, customer_id: str, memory: ConversationMemory, lang: str) -> AgentResponse:
@@ -1266,8 +1308,13 @@ class AgentOrchestrator:
         memory.selected_ticket_id = tickets[0]["ticket_id"]
         cards = [t["card"] for t in tickets[:3]]
         summary = ", ".join(f"**{t['ticket_id']}** ({t['issue_category']}, `{t['canonical_status']}`)" for t in tickets[:3])
+        ticket_content = (
+            f"You have {len(tickets)} support tickets on file (showing the {len(cards)} most recent: {summary}) — share a Ticket ID for older entries."
+            if len(tickets) > len(cards)
+            else f"You have {len(tickets)} support ticket(s) on file: {summary}."
+        )
         return AgentResponse(
-            content=f"You have {len(tickets)} support ticket(s) on file: {summary}.",
+            content=ticket_content,
             action_taken="Ticket Listing",
             tool_used="tool_list_customer_tickets",
             tool_data=res,
