@@ -215,15 +215,18 @@ def test_16_topic_switching():
 
 
 def test_17_missing_item_time_followup_bug_02():
-    """QA-17 (BUG 02): Time-threshold follow-up retains missing_item category instead of switching to spoiled food."""
+    """QA-17 (BUG 02): Time-threshold follow-up retains MIS01 missing_item rule consistently without switching to food quality or inventing 24h cutoff."""
     orch = AgentOrchestrator()
     r1 = orch.process_message("Can I get a refund for a missing item after 48 hours?", "CUST001", session_id="s-b2", conversation_id="c-b2")
-    assert "24" in r1.content
+    assert "review" in r1.content.lower()
+    assert "24-hour" not in r1.content.lower() and "24 hour" not in r1.content.lower()
 
     r2 = orch.process_message("What if it has only been 2 hours?", "CUST001", session_id="s-b2", conversation_id="c-b2")
     assert "missing item" in r2.content.lower()
-    assert "24-hour" in r2.content.lower()
+    assert "elapsed time alone" in r2.content.lower() or "review" in r2.content.lower()
     assert "spoiled" not in r2.content.lower()
+    assert "4-hour" not in r2.content.lower()
+    assert "24-hour" not in r2.content.lower()
 
 
 def test_18_19_cancellation_and_refund_followup():
@@ -573,14 +576,14 @@ def test_railway_offline_slim_policy_queries_and_variations(monkeypatch):
 
     orch = AgentOrchestrator()
     cases = [
-        ("Can I get a refund for a missing item after 48 hours?", ["24", "hour"]),
-        ("If an item was left out 48 hrs ago, can I get my money back?", ["24", "hour"]),
-        ("My delivery arrived two days ago and one item was missing. Am I still eligible for a refund?", ["48.0", "24"]),
-        ("I received my order two days back without dessert — refund possible?", ["48.0", "24"]),
-        ("What is your food safety and tamper seal policy?", ["tamper", "seal"]),
-        ("What should I do if packaging seal is broken or food seems unsafe?", ["seal", "4"]),
-        ("What is your delivery policy?", ["25", "45", "delivery"]),
-        ("How long does standard delivery take and what if it is delayed?", ["25", "45"]),
+        ("Can I get a refund for a missing item after 48 hours?", ["elapsed time", "review"]),
+        ("If an item was left out 48 hrs ago, can I get my money back?", ["elapsed time", "review"]),
+        ("My delivery arrived two days ago and one item was missing. Am I still eligible for a refund?", ["elapsed time", "review"]),
+        ("I received my order two days back without dessert — refund possible?", ["elapsed time", "review"]),
+        ("What is your food safety and tamper seal policy?", ["tamper", "do not eat"]),
+        ("What should I do if packaging seal is broken or food seems unsafe?", ["do not eat", "seal"]),
+        ("What is your delivery policy?", ["estimate", "varies"]),
+        ("How long does standard delivery take and what if it is delayed?", ["estimate", "varies"]),
     ]
     for idx, (query, expected_terms) in enumerate(cases):
         chunks = vs.search(query, top_k=settings.TOP_K_CHUNKS, similarity_threshold=settings.SIMILARITY_THRESHOLD)
@@ -588,7 +591,10 @@ def test_railway_offline_slim_policy_queries_and_variations(monkeypatch):
         resp = orch.process_message(query, "CUST001", session_id="s-rw-off", conversation_id=f"c-rw-{idx}")
         assert resp.intent != "Out-of-Scope Query", f"Misclassified valid policy query as Out-of-Scope: {query} -> {resp.content}"
         low = resp.content.lower()
-        assert any(t in low for t in expected_terms), f"Expected one of {expected_terms} in {resp.content!r}"
+        assert all(t in low for t in expected_terms), f"Expected all of {expected_terms} in {resp.content!r}"
+        assert "25-45" not in low and "25–45" not in low
+        assert "24-hour" not in low and "24 hour" not in low
+        assert "zomato" not in low and "fda" not in low
 
     # Verify unrelated queries still return Out-of-Scope cleanly in offline slim mode
     r_oos = orch.process_message("What is metals?", "CUST001", session_id="s-rw-off", conversation_id="c-rw-oos")

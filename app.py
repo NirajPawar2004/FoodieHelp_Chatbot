@@ -225,8 +225,12 @@ def chat_endpoint(req: ChatRequest, request: Request):
         conversation_id=req.conversation_id,
     )
     elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+    safe_tool_meta = resp.tool_data or {}
+    matched_ids = safe_tool_meta.get("matched_article_ids", []) if isinstance(safe_tool_meta, dict) else []
+    fallback_reason = safe_tool_meta.get("fallback_reason", "none") if isinstance(safe_tool_meta, dict) else "none"
     logger.info(
-        f"chat customer={req.customer_id} intent={resp.intent} action={resp.action_taken} lang={resp.language} ms={elapsed_ms}"
+        f"chat intent={resp.intent} action={resp.action_taken} lang={resp.language} "
+        f"articles={matched_ids} fallback={fallback_reason} ms={elapsed_ms}"
     )
 
     return {

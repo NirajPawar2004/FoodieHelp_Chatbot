@@ -14,18 +14,44 @@ from config.settings import settings
 from ingestion.vector_store import VectorStore
 
 
+CATEGORY_ARTICLE_HINTS: Dict[str, List[str]] = {
+    "delivery_policy": ["DEL01", "DEL02"],
+    "late_delivery": ["DEL02", "DEL01"],
+    "cancellation": ["CAN01", "CAN02"],
+    "restaurant_cancellation": ["CAN02", "REF02"],
+    "refund": ["REF01", "REF02", "MIS01"],
+    "general_refund": ["REF01", "REF02"],
+    "platform_fee": ["REF02", "REF01"],
+    "missing_item": ["MIS01"],
+    "wrong_item": ["QLT01", "DIET01"],
+    "damaged_food": ["QLT01", "SAFE01"],
+    "food_quality": ["QLT01"],
+    "food_safety": ["SAFE01"],
+    "dietary_violation": ["DIET01", "QLT01"],
+    "preparation_instructions": ["INS01"],
+    "ticket_tracking": ["HELP01"],
+    "human_escalation": ["HELP01"],
+    "payment_issue": ["REF01", "REF02"],
+}
+
 CATEGORY_SOURCE_HINTS = {
-    "missing_item": {"missing_item_policy.txt", "refund_policy.txt"},
-    "wrong_item": {"wrong_item_policy.txt", "refund_policy.txt"},
-    "dietary_violation": {"wrong_item_policy.txt", "refund_policy.txt"},
-    "cancellation": {"cancellation_policy.txt", "refund_policy.txt"},
-    "refund": {"refund_policy.txt", "cancellation_policy.txt", "customer_support_faq.txt"},
-    "food_quality": {"refund_policy.txt", "packaging_and_hygiene_standards.docx"},
-    "damaged_food": {"packaging_and_hygiene_standards.docx", "refund_policy.txt"},
-    "food_safety": {"packaging_and_hygiene_standards.docx", "rider_safety_and_delivery_terms.pdf"},
-    "late_delivery": {"delivery_policy.txt", "rider_safety_and_delivery_terms.pdf"},
-    "delivery_policy": {"delivery_policy.txt", "rider_safety_and_delivery_terms.pdf"},
-    "payment_issue": {"refund_policy.txt", "customer_support_faq.txt"},
+    "missing_item": {"foodiehelp_articles.json", "missing_item_policy.txt", "refund_policy.txt"},
+    "wrong_item": {"foodiehelp_articles.json", "wrong_item_policy.txt", "refund_policy.txt"},
+    "dietary_violation": {"foodiehelp_articles.json", "wrong_item_policy.txt", "refund_policy.txt"},
+    "cancellation": {"foodiehelp_articles.json", "cancellation_policy.txt", "refund_policy.txt"},
+    "restaurant_cancellation": {"foodiehelp_articles.json", "cancellation_policy.txt", "refund_policy.txt"},
+    "refund": {"foodiehelp_articles.json", "refund_policy.txt", "cancellation_policy.txt", "customer_support_faq.txt"},
+    "general_refund": {"foodiehelp_articles.json", "refund_policy.txt"},
+    "platform_fee": {"foodiehelp_articles.json", "refund_policy.txt"},
+    "food_quality": {"foodiehelp_articles.json", "refund_policy.txt", "packaging_and_hygiene_standards.docx"},
+    "damaged_food": {"foodiehelp_articles.json", "packaging_and_hygiene_standards.docx", "refund_policy.txt"},
+    "food_safety": {"foodiehelp_articles.json", "packaging_and_hygiene_standards.docx", "rider_safety_and_delivery_terms.pdf"},
+    "late_delivery": {"foodiehelp_articles.json", "delivery_policy.txt", "rider_safety_and_delivery_terms.pdf"},
+    "delivery_policy": {"foodiehelp_articles.json", "delivery_policy.txt", "rider_safety_and_delivery_terms.pdf"},
+    "preparation_instructions": {"foodiehelp_articles.json"},
+    "ticket_tracking": {"foodiehelp_articles.json"},
+    "human_escalation": {"foodiehelp_articles.json"},
+    "payment_issue": {"foodiehelp_articles.json", "refund_policy.txt", "customer_support_faq.txt"},
 }
 
 
@@ -63,24 +89,45 @@ class PolicyRetriever:
             if cached and (now - cached[0]) < settings.RAG_CACHE_TTL_SECONDS:
                 return [dict(c) for c in cached[1]]
 
-        # Retrieve slightly wider candidate pool when category_hint is supplied for reranking
-        fetch_k = k + 3 if category_hint else k
+        # Retrieve wider candidate pool; allow slightly lower raw threshold when category_hint targets a known topic
+        fetch_k = max(k * 3, 10) if category_hint else max(k * 2, 8)
+        search_threshold = min(threshold, 0.25) if category_hint else threshold
         results = self.vector_store.search(
             query=query,
             top_k=fetch_k,
-            similarity_threshold=threshold,
+            similarity_threshold=search_threshold,
         )
 
-        if category_hint and results:
-            preferred_sources = CATEGORY_SOURCE_HINTS.get(category_hint.lower(), set())
-            if preferred_sources:
-                for item in results:
-                    src = item.get("metadata", {}).get("source", "")
-                    if src in preferred_sources:
-                        item["boosted_score"] = round(item.get("similarity", 0.0) + 0.08, 4)
-                    else:
-                        item["boosted_score"] = item.get("similarity", 0.0)
-                results.sort(key=lambda x: x.get("boosted_score", x.get("similarity", 0.0)), reverse=True)
+        # Exclude legacy conflict-flagged chunks whenever canonical/non-conflicting chunks matched
+        non_conflicting = [c for c in results if not (c.get("metadata") or {}).get("conflict_flagged", False)]
+        if non_conflicting:
+            results = non_conflicting
+
+        if results:
+            preferred_articles = CATEGORY_ARTICLE_HINTS.get((category_hint or "").lower(), [])
+            preferred_sources = CATEGORY_SOURCE_HINTS.get((category_hint or "").lower(), set())
+            filtered_results: List[Dict[str, Any]] = []
+            for item in results:
+                meta = item.get("metadata") or {}
+                src = meta.get("source", "")
+                art_id = meta.get("article_id", "")
+                raw_sim = float(item.get("similarity", 0.0))
+                boost = 0.0
+                if art_id and preferred_articles:
+                    if art_id == preferred_articles[0]:
+                        boost += 0.14
+                    elif art_id in preferred_articles:
+                        boost += 0.08
+                if src in preferred_sources:
+                    boost += 0.04
+                if meta.get("is_article"):
+                    boost += 0.03
+                boosted = round(raw_sim + boost, 4)
+                item["boosted_score"] = boosted
+                if raw_sim >= threshold or (preferred_articles and art_id in preferred_articles and boosted >= threshold):
+                    filtered_results.append(item)
+            results = filtered_results
+            results.sort(key=lambda x: x.get("boosted_score", x.get("similarity", 0.0)), reverse=True)
 
         final_results = results[:k]
 
@@ -93,18 +140,29 @@ class PolicyRetriever:
         return final_results
 
     def format_context(self, retrieved_chunks: List[Dict[str, Any]]) -> str:
-        """Format retrieved chunks into a clean context block with source document tags."""
+        """Format retrieved chunks into a clean internal prompt context with article/source IDs."""
         if not retrieved_chunks:
             return ""
 
         context_blocks = []
         for idx, chunk in enumerate(retrieved_chunks, start=1):
-            source = chunk["metadata"].get("source", "Unknown Document")
-            page = chunk["metadata"].get("page", 1)
+            meta = chunk.get("metadata") or {}
+            source = meta.get("source", "Unknown Document")
+            art_id = meta.get("article_id", "")
+            src_id = meta.get("source_id", "")
+            section = meta.get("section", "")
+            ref = meta.get("reference", "")
+            page = meta.get("page", 1)
             similarity = chunk.get("similarity", 0.0)
 
-            header = f"[Source {idx}: {source} (Page {page}) - Match Score: {similarity:.2f}]"
-            content = chunk["text"]
+            if art_id:
+                sec_part = f" | Section: {section}" if section else ""
+                header = f"[Internal Guidance {idx}: ID={art_id} | Source={src_id}{sec_part} | Match Score: {similarity:.2f}]"
+                ref_line = f"\nInternal Reference Rule (do not quote external names/clauses to customer): {ref}" if ref else ""
+                content = f"{meta.get('title', '')}: {meta.get('canonical_answer') or chunk['text']}{ref_line}"
+            else:
+                header = f"[Internal Source {idx}: {source} (Page {page}) - Match Score: {similarity:.2f}]"
+                content = chunk["text"]
             context_blocks.append(f"{header}\n{content}")
 
         return "\n\n---\n\n".join(context_blocks)

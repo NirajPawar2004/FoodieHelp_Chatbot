@@ -94,7 +94,8 @@ def test_rag_pipeline_offline_fallback():
     assert res["grounded"] is True
     assert res["retrieved_count"] > 0
     assert len(res["sources"]) > 0
-    assert "cancellation_policy.txt" in [s["source"] for s in res["sources"]]
+    assert any(s["source"] in {"foodiehelp_articles.json", "cancellation_policy.txt"} for s in res["sources"])
+    assert any(s.get("article_id") == "CAN01" for s in res["sources"])
     assert "cancel" in res["answer"].lower()
 
 

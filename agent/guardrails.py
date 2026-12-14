@@ -153,10 +153,25 @@ class Guardrails:
         return cleaned.strip()[:max_length]
 
     @staticmethod
+    def sanitize_brand_response(text: str) -> str:
+        """
+        Keep customer-facing responses strictly under FoodieHelp branding
+        and strip any accidental external brand names or internal doc codes/clauses.
+        """
+        if not text:
+            return ""
+        cleaned = re.sub(r"\b(?:Zomato|FDA)\b", "FoodieHelp", text, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\bPOL-[A-Z]{2,5}-\d{3}\b", "", cleaned)
+        cleaned = re.sub(r"\b(?:clause|clauses)\s+[a-z]\([ivx–-]+\)(?:\s+and\s+[a-z]\([ivx–-]+\))?", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\bfoodiehelp_articles\.json\b", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s+([.,;:])", r"\1", cleaned)
+        return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+    @staticmethod
     def enforce_one_line(text: str) -> str:
         """
         Normalize any response into strictly 1 concise single line (zero newlines).
-        Removes bullet prefixes, intro colon-headers, and line breaks.
+        Removes bullet prefixes, intro colon-headers, and line breaks while keeping full policy caveats.
         """
         if not text:
             return ""
@@ -171,13 +186,19 @@ class Guardrails:
         if len(cleaned_lines) > 1 and cleaned_lines[0].endswith(":"):
             cleaned_lines = cleaned_lines[1:]
 
-        single = re.sub(r"\s+", " ", " ".join(cleaned_lines)).strip()
+        single = Guardrails.sanitize_brand_response(re.sub(r"\s+", " ", " ".join(cleaned_lines)).strip())
         sentences = [
             s.strip()
             for s in re.split(r"(?<=[.!?])\s+", single)
             if s.strip()
         ]
         if len(sentences) >= 2:
-            combined = f"{sentences[0]} {sentences[1]}"
-            return combined if len(combined) <= 240 else sentences[0]
+            kept: List[str] = []
+            for sent in sentences[:4]:
+                candidate = " ".join(kept + [sent])
+                if not kept or len(candidate) <= 360:
+                    kept.append(sent)
+                else:
+                    break
+            return " ".join(kept)
         return single

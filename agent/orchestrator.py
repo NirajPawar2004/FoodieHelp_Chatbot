@@ -8,10 +8,13 @@ Consistency Validation -> Final 1-Line Customer Response & Cards.
 
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 from typing import Dict, Any, Optional, List
 from dataclasses import dataclass, field
+
+routing_logger = logging.getLogger("foodiehelp.routing")
 
 from agent.guardrails import Guardrails
 from agent.tools import (
@@ -296,16 +299,36 @@ class AgentOrchestrator:
             return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
 
         # Step 14: Policy Inquiry vs Complaint/Action Routing (without explicit Order ID)
-        # First check explicit policy questions ("what is your refund policy", "missing item after 48 hours?", "tamper seal")
-        is_pure_policy_q = self._is_policy_question(clean_msg, norm_msg)
+        norm_tokens = set(norm_msg.replace("?", " ").replace("!", " ").replace(".", " ").replace(",", " ").split())
+        is_fee_policy_q = any(
+            w in norm_msg
+            for w in ["how much", "will it cost", "cost if", "cancellation charge", "cancellation charges", "cancellation fee", "cancellation policy", "charges apply"]
+        )
+        is_pure_policy_q = self._is_policy_question(clean_msg, norm_msg) or is_fee_policy_q
 
-        if is_pure_policy_q and explicit_category not in {"dietary_violation"}:
-            # Wait: check if asking "where is my order" / "mera order kaha hai" / "my order late"
-            if self._is_order_tracking_intent(norm_msg):
+        # Restaurant / platform cancellation or preparation/platform-fee policy inquiries -> canonical RAG guidance (never action)
+        if explicit_category in {"restaurant_cancellation", "preparation_instructions", "platform_fee", "food_safety"}:
+            resp = self._handle_policy_inquiry(clean_msg, norm_msg, explicit_category, memory, lang)
+            return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
+
+        # Late delivery coupon / compensation policy ("Will I definitely get a coupon for being late?") -> DEL02
+        if explicit_category == "late_delivery" and any(w in norm_msg for w in ["coupon", "compensation", "policy", "definitely", "eligible", "delay coupon"]):
+            resp = self._handle_policy_inquiry(clean_msg, norm_msg, "late_delivery", memory, lang)
+            return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
+
+        # Delivery policy ("What is your delivery policy?", "How long does standard delivery take?") -> DEL01
+        if explicit_category == "delivery_policy" and not self._is_order_tracking_intent(norm_msg):
+            resp = self._handle_policy_inquiry(clean_msg, norm_msg, "delivery_policy", memory, lang)
+            return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
+
+        if is_pure_policy_q and explicit_category not in {"dietary_violation"} and not (
+            (norm_tokens & {"cancel", "radd"} or any(w in norm_msg for w in ["cancel my order", "want to cancel"]))
+            and not is_fee_policy_q
+        ):
+            if self._is_order_tracking_intent(norm_msg) and explicit_category not in {"missing_item", "wrong_item", "food_safety", "damaged_food", "food_quality"}:
                 resp = self._handle_order_status_request(clean_msg, customer_id, None, memory, lang)
                 return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
 
-            # Policy question with category tracking (remembers missing_item for BUG 02!)
             resp = self._handle_policy_inquiry(clean_msg, norm_msg, explicit_category, memory, lang)
             return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
 
@@ -315,7 +338,6 @@ class AgentOrchestrator:
             return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
 
         # Handle unresolved contextual follow-ups cleanly without guessing an order ID
-        norm_tokens = set(norm_msg.replace("?", " ").replace("!", " ").replace(".", " ").replace(",", " ").split())
         if "why was" in norm_msg and ("cancel" in norm_msg or "cancelled" in norm_msg):
             resp = AgentResponse(
                 content=language_service.localize_template(
@@ -333,12 +355,14 @@ class AgentOrchestrator:
             )
             return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
 
-        # Cancellation without explicit Order ID -> NEVER guess an order; ask customer to specify/confirm ID
-        if (norm_tokens & {"cancel", "cancellation", "radd"} or any(w in norm_msg for w in ["cancel order", "cancel my order", "want to cancel", "cancellation of"])) and "cancelled" not in norm_tokens:
+        # Cancellation action without explicit Order ID (exclude fee/policy questions and restaurant-caused cancellations)
+        if not is_fee_policy_q and (
+            norm_tokens & {"cancel", "cancellation", "radd"} or any(w in norm_msg for w in ["cancel order", "cancel my order", "want to cancel"])
+        ) and "cancelled" not in norm_tokens:
             resp = self._handle_cancellation_request(clean_msg, norm_msg, customer_id, None, memory, lang)
             return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
 
-        # Refund / Defect Complaint without explicit Order ID -> Step 1-2 of verified workflow (ask Order ID!)
+        # Refund / Defect Complaint without explicit Order ID -> Grounded guidance + Order ID request
         if explicit_category in {"missing_item", "wrong_item", "dietary_violation", "damaged_food", "food_quality", "duplicate_payment"} or any(
             w in norm_msg for w in ["refund", "money back", "missing", "wrong item", "wrong food", "non-veg", "dietary violation", "duplicate payment", "food quality", "stale", "spoiled", "damaged"]
         ):
@@ -359,21 +383,6 @@ class AgentOrchestrator:
             resp = self._handle_complaint_request(clean_msg, customer_id, memory.selected_order_id, memory, lang, verified_actions)
             return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
 
-        # Restaurant Information / Food Delivery General Policy via RAG
-        if any(w in norm_msg for w in ["restaurant", "menu", "cuisine", "food", "delivery", "payment", "wallet", "upi", "cod", "foodiehelp"]):
-            rag_attempt = tool_search_policies(clean_msg, lang=lang, category_hint=explicit_category, search_query=norm_msg)
-            if rag_attempt.get("grounded", False):
-                resp = AgentResponse(
-                    content=rag_attempt["answer"],
-                    action_taken="Support Inquiry",
-                    tool_used="tool_search_policies",
-                    sources=[],
-                    intent="Restaurant Information" if "restaurant" in norm_msg else "General FAQ",
-                    language=lang,
-                    suggested_replies=["Track my order", "What is your refund policy?", "Speak to a human"],
-                )
-                return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
-
         # Contextual follow-up fallback ("what should I do now?")
         if memory_service.has_pronoun_or_followup_ref(norm_msg) and (memory.selected_order_id or memory.selected_ticket_id or memory.complaint_category):
             if memory.selected_order_id:
@@ -385,21 +394,48 @@ class AgentOrchestrator:
                 resp = self._handle_ticket_status(memory.selected_ticket_id, customer_id, memory, lang)
                 return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
 
-        # Final RAG check before general domain guardrail
+        # Check retrieval BEFORE rejecting policy or general queries (avoid mislabeling in-scope queries!)
         rag_attempt = tool_search_policies(clean_msg, lang=lang, category_hint=explicit_category, search_query=norm_msg)
-        if rag_attempt.get("grounded", False):
+        if rag_attempt.get("grounded", False) and (rag_attempt.get("matched_articles") or self._is_in_scope_food_query(norm_msg, explicit_category)):
+            matched_arts = rag_attempt.get("matched_articles", [])
             resp = AgentResponse(
                 content=rag_attempt["answer"],
                 action_taken="Support Inquiry",
                 tool_used="tool_search_policies",
+                tool_data=self._safe_rag_trace(rag_attempt, "General FAQ"),
                 sources=[],
-                intent="General FAQ",
+                intent=self._intent_from_article_or_category(matched_arts, explicit_category, norm_msg),
                 language=lang,
                 suggested_replies=["Track my order", "What is your refund policy?", "Speak to a human"],
             )
             return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
 
-        # Out-of-Scope / Unknown Intent Guardrail
+        # If in-scope food/delivery/refund query had empty retrieval or failed LLM -> offer review, NEVER mark unrelated!
+        if self._is_in_scope_food_query(norm_msg, explicit_category):
+            review_msg = language_service.localize_template(
+                "I'd be glad to have our FoodieHelp support team review that for you — please share your Order ID and brief details, or ask to speak with a human agent.",
+                "मैं इस विषय की FoodieHelp सपोर्ट समीक्षा करवाने में मदद कर सकता हूँ — कृपया अपना Order ID और संक्षिप्त विवरण साझा करें।",
+                "Main is issue ki FoodieHelp support review ke liye help kar sakta hoon — kripya apna Order ID aur short details share karein.",
+                lang,
+            )
+            resp = AgentResponse(
+                content=review_msg,
+                action_taken="Support Review Offered",
+                tool_used="tool_search_policies",
+                tool_data={
+                    "matched_article_ids": [],
+                    "retrieval_scores": [],
+                    "fallback_reason": "empty_retrieval_in_scope_review",
+                },
+                sources=[],
+                intent="General FAQ",
+                workflow_step="review_offered",
+                language=lang,
+                suggested_replies=["Track my order", "Speak to a human", "What is your refund policy?"],
+            )
+            return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
+
+        # Out-of-Scope / Unknown Intent Guardrail (only reached when retrieval found nothing and query is non-food)
         resp = self._handle_general_query(clean_msg, lang)
         return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
 
@@ -407,22 +443,30 @@ class AgentOrchestrator:
 
     @staticmethod
     def _detect_complaint_category(norm_msg: str) -> Optional[str]:
-        if any(w in norm_msg for w in ["dietary", "non-veg", "meat", "egg", "halal", "jain", "vegan", "non veg"]):
-            if any(w in norm_msg for w in ["veg", "vegetarian", "ordered", "instead", "wrong", "non-veg", "meat"]):
+        if any(w in norm_msg for w in ["dietary", "non-veg", "meat", "chicken", "mutton", "egg", "halal", "jain", "vegan", "non veg", "allergen"]):
+            if any(w in norm_msg for w in ["veg", "vegetarian", "ordered", "instead", "wrong", "non-veg", "meat", "allergen", "conflict"]):
                 return "dietary_violation"
-        if any(w in norm_msg for w in ["missing", "didn't get", "didnt get", "did not receive", "not in bag", "left out", "without ", "wasn't delivered", "was not delivered", "not included", "wasn't included"]):
+        if any(w in norm_msg for w in ["missing", "didn't get", "didnt get", "did not receive", "not in bag", "left out", "without ", "wasn't delivered", "was not delivered", "not included", "wasn't included", "incomplete delivery"]):
             return "missing_item"
-        if any(w in norm_msg for w in ["wrong item", "wrong food", "incorrect item", "incorrect dish", "different dish"]):
-            return "wrong_item"
-        if any(w in norm_msg for w in ["tamper", "broken seal", "seal", "packaging", "hygiene", "safety"]):
+        if any(w in norm_msg for w in ["tamper", "broken seal", "seal", "packaging", "hygiene", "safety", "arrived open"]):
             return "food_safety"
-        if any(w in norm_msg for w in ["damaged", "spilled", "spill", "crushed", "leaked"]):
+        if any(w in norm_msg for w in ["restaurant cancelled", "partner cancelled", "platform cancelled", "technical cancellation", "out of stock", "sold out"]):
+            return "restaurant_cancellation"
+        if any(w in norm_msg for w in ["less spicy", "no onion", "cooking note", "preparation instruction", "special preparation", "cooking preference"]):
+            return "preparation_instructions"
+        if any(w in norm_msg for w in ["platform fee", "platform charge", "convenience fee", "service charge"]):
+            return "platform_fee"
+        if any(w in norm_msg for w in ["wrong item", "wrong food", "incorrect item", "incorrect dish", "different dish", "wrong dish"]):
+            return "wrong_item"
+        if any(w in norm_msg for w in ["damaged", "spilled", "spill", "crushed", "leaked", "leaking"]):
             return "damaged_food"
-        if any(w in norm_msg for w in ["stale", "spoiled", "rotten", "cold", "uncooked", "burnt", "food quality", "bad food"]):
+        if any(w in norm_msg for w in ["stale", "spoiled", "rotten", "cold", "uncooked", "burnt", "food quality", "bad food", "foreign object"]):
             return "food_quality"
         if any(w in norm_msg for w in ["duplicate", "debited twice", "charged twice", "payment issue", "payment failed"]):
             return "duplicate_payment"
-        if any(w in norm_msg for w in ["late", "delay", "not arrived", "running late", "slow delivery"]):
+        if any(w in norm_msg for w in ["delivery policy", "standard delivery", "how long does delivery", "how long does standard delivery", "standard delivery time"]):
+            return "delivery_policy"
+        if any(w in norm_msg for w in ["late", "delay", "not arrived", "running late", "slow delivery", "coupon"]):
             return "late_delivery"
         if any(w in norm_msg for w in ["cancel", "cancellation"]):
             return "cancellation"
@@ -473,10 +517,12 @@ class AgentOrchestrator:
 
     @staticmethod
     def _is_order_tracking_intent(norm_msg: str) -> bool:
+        if any(p in norm_msg for p in ["delivery policy", "standard delivery", "how long does", "coupon", "compensation"]):
+            return False
         return any(kw in norm_msg for kw in [
             "track my order", "where is my order", "where is status", "my order",
             "my orders", "recent orders", "order status", "check orders",
-            "when will arrive", "delivery time", "not arrived",
+            "when will arrive", "not arrived",
         ])
 
     @staticmethod
@@ -486,17 +532,20 @@ class AgentOrchestrator:
         has_q = clean_msg.strip().endswith("?")
         policy_markers = [
             "policy", "policies", "faq", "rules", "rule", "terms", "condition",
-            "can i", "do you", "how do", "how does", "how can", "how long",
-            "what is", "what if", "what happens", "is it possible", "after 48",
-            "tamper", "seal", "hygiene", "packaging", "weather", "compensation",
+            "can i", "do you", "how do", "how does", "how can", "how long", "how much",
+            "will i", "will it cost", "charges", "charge", "fee", "fees",
+            "what is", "what if", "what happens", "what should i do", "is it possible",
+            "after 48", "eligible", "tamper", "seal", "hygiene", "packaging",
+            "weather", "compensation", "coupon", "sold out", "out of stock",
+            "restaurant cancelled", "cooking note", "less spicy", "platform fee",
         ]
-        # Exclude personal tracking questions ("where is my order?") and explicit account actions
-        personal_action_markers = ["my order", "from ord", "in ord", "ord1", "tik-", "why was it"]
+        personal_action_markers = ["where is my order", "track my order", "my recent order", "from ord", "in ord", "ord1", "tik-", "why was it"]
         if any(pm in norm_msg for pm in personal_action_markers):
             return False
         explicit_policy_terms = [
             "policy", "policies", "rule", "rules", "faq", "terms", "condition",
-            "standard delivery", "how long", "what happens",
+            "standard delivery", "how long", "how much", "what happens", "what should i do",
+            "broken seal", "tamper", "sold out", "coupon", "platform fee",
         ]
         if (
             memory_service.has_pronoun_or_followup_ref(norm_msg)
@@ -504,6 +553,85 @@ class AgentOrchestrator:
         ):
             return False
         return has_q or any(kw in norm_msg for kw in policy_markers)
+
+    @staticmethod
+    def _is_in_scope_food_query(norm_msg: str, explicit_category: Optional[str]) -> bool:
+        if explicit_category:
+            return True
+        food_signals = [
+            "food", "order", "delivery", "refund", "cancel", "restaurant", "meal", "dish",
+            "item", "missing", "wrong", "seal", "tamper", "packaging", "hygiene", "spicy",
+            "onion", "veg", "non-veg", "coupon", "late", "delay", "fee", "charge",
+            "ticket", "complaint", "support", "payment", "upi", "wallet", "rider",
+            "menu", "kitchen", "cooking", "spill", "stale", "cold", "foodiehelp",
+        ]
+        return any(tok in norm_msg for tok in food_signals)
+
+    @staticmethod
+    def _safe_rag_trace(rag_res: Dict[str, Any], resolved_intent: str) -> Dict[str, Any]:
+        arts = rag_res.get("matched_articles") or []
+        return {
+            "intent": resolved_intent,
+            "matched_article_ids": [a.get("article_id") for a in arts if a.get("article_id")],
+            "retrieval_scores": [
+                {
+                    "id": a.get("article_id"),
+                    "source_id": a.get("source_id"),
+                    "section": a.get("section"),
+                    "score": a.get("similarity"),
+                }
+                for a in arts
+            ],
+            "fallback_reason": rag_res.get("fallback_reason", "none"),
+        }
+
+    @staticmethod
+    def _intent_from_article_or_category(
+        matched_articles: List[Dict[str, Any]],
+        explicit_category: Optional[str],
+        norm_msg: str,
+    ) -> str:
+        art_map = {
+            "DEL01": "Delivery Policy",
+            "DEL02": "Late Delivery",
+            "CAN01": "Order Cancellation",
+            "CAN02": "Order Cancellation",
+            "REF01": "Refund Status",
+            "REF02": "Refund Eligibility",
+            "MIS01": "Missing Item",
+            "QLT01": "Damaged Food",
+            "SAFE01": "Food Safety",
+            "DIET01": "Dietary Violation",
+            "INS01": "General FAQ",
+            "HELP01": "Ticket Tracking",
+        }
+        if matched_articles:
+            top_id = matched_articles[0].get("article_id", "")
+            if top_id in art_map:
+                return art_map[top_id]
+        cat_map = {
+            "missing_item": "Missing Item",
+            "wrong_item": "Wrong Food",
+            "dietary_violation": "Dietary Violation",
+            "food_safety": "Food Safety",
+            "damaged_food": "Damaged Food",
+            "food_quality": "Damaged Food",
+            "delivery_policy": "Delivery Policy",
+            "late_delivery": "Late Delivery",
+            "cancellation": "Order Cancellation",
+            "restaurant_cancellation": "Order Cancellation",
+            "platform_fee": "Refund Eligibility",
+            "preparation_instructions": "General FAQ",
+        }
+        if explicit_category in cat_map:
+            return cat_map[explicit_category]
+        if "refund" in norm_msg:
+            return "Refund Eligibility"
+        if "delivery" in norm_msg:
+            return "Delivery Policy"
+        if "restaurant" in norm_msg:
+            return "Restaurant Information"
+        return "General FAQ"
 
     @staticmethod
     def _is_explicit_topic_switch(norm_msg: str) -> bool:
@@ -898,36 +1026,35 @@ class AgentOrchestrator:
         }
         intent_name = intent_map.get(category, "Refund Eligibility")
 
-        # Step 2: Request Order ID if not provided/selected
+        # Step 2: Request Order ID if not provided/selected — grounded in canonical RAG guidance (never invent cutoffs)
         if not order_id:
             memory.workflow_step = "awaiting_order"
             cust_orders = tool_get_customer_orders(customer_id).get("orders", [])
             recent_ids = [o["order_id"] for o in cust_orders[:3]]
-            cat_phrase = "refund" if category == "general_refund" else f"{category.replace('_', ' ')} refund"
-            window_limit = 24.0 if category in {"missing_item", "wrong_item"} else (4.0 if category in {"food_quality", "damaged_food", "food_safety"} else None)
-            if elapsed_hours is not None and window_limit is not None and elapsed_hours > window_limit:
-                id_hint = f" (recent: {', '.join(f'`{oid}`' for oid in recent_ids[:2])})" if recent_ids else ""
-                msg = language_service.localize_template(
-                    f"At **{elapsed_hours:.1f} hours**, {category.replace('_', ' ')} claims exceed our **{window_limit:.0f}-hour** reporting window and are not eligible for auto-refund — share your **Order ID**{id_hint} if you need supervisor review.",
-                    f"**{elapsed_hours:.1f} घंटे** के बाद यह शिकायत हमारी **{window_limit:.0f} घंटे** की सीमा से अधिक है — समीक्षा के लिए अपना **Order ID** साझा करें।",
-                    f"**{elapsed_hours:.1f} hours** ke baad yeh complaint hamari **{window_limit:.0f}-hour** limit se zyada hai — review ke liye apna **Order ID** share karein.",
-                    lang,
-                )
-            elif recent_ids:
+            if recent_ids:
                 memory.last_db_result = {"recent_order_ids": recent_ids}
+
+            rag_res = tool_search_policies(clean_msg, lang=lang, category_hint=category, search_query=norm_msg)
+            if rag_res.get("grounded") and category in {"missing_item", "dietary_violation", "wrong_item", "damaged_food", "food_quality"}:
+                msg = rag_res["answer"]
+            elif recent_ids:
                 id_list_str = ", ".join(f"`{oid}`" for oid in recent_ids)
-                msg = language_service.localize_template(
+                cat_phrase = "refund" if category == "general_refund" else f"{category.replace('_', ' ')} refund"
+                guidance = f"{rag_res['answer']} " if (rag_res.get("grounded") and elapsed_hours is not None) else ""
+                msg = guidance + language_service.localize_template(
                     f"Please share your **Order ID** (recent orders: {id_list_str}) so I can verify {cat_phrase} eligibility.",
                     f"कृपया अपना **Order ID** साझा करें (हाल के ऑर्डर: {id_list_str}) ताकि मैं रिफंड पात्रता जांच सकूं।",
                     f"Please apna **Order ID** share karein (recent orders: {id_list_str}) taaki main refund eligibility check kar sakun.",
                     lang,
                 )
             else:
-                msg = "To check refund eligibility, please share your **Order ID** and what happened with your meal."
+                msg = rag_res["answer"] if rag_res.get("grounded") else "To check refund eligibility, please share your **Order ID** and what happened with your meal."
 
             return AgentResponse(
                 content=msg,
                 action_taken="Refund Assistance - Order ID Needed",
+                tool_used="tool_search_policies" if rag_res.get("grounded") else None,
+                tool_data=self._safe_rag_trace(rag_res, intent_name) if rag_res.get("grounded") else None,
                 intent=intent_name,
                 workflow_step="awaiting_order",
                 language=lang,
@@ -1175,36 +1302,33 @@ class AgentOrchestrator:
                     suggested_replies=[f"Refund for {ord_obj.order_id}", "What is your refund policy?"],
                 )
 
-        # Pure policy follow-up preserving previous complaint category (BUG 02!)
+        # Pure multi-turn policy follow-up preserving previous complaint category & canonical rule consistently (BUG 02!)
         cat_label = category.replace("_", " ")
-        if category in {"missing_item", "wrong_item", "dietary_violation"}:
-            within = elapsed_hours <= 24.0
-            msg = (
-                f"At **{elapsed_hours:.1f} hours**, your **{cat_label}** claim is within the **24-hour reporting window** — share your **Order ID** so we can verify eligibility."
-                if within
-                else f"At **{elapsed_hours:.1f} hours**, a **{cat_label}** claim exceeds the **24-hour reporting window** and is ineligible for automatic refund."
-            )
-        elif category in {"food_quality", "damaged_food", "food_safety"}:
-            within = elapsed_hours <= 4.0
-            msg = (
-                f"At **{elapsed_hours:.1f} hours**, your **{cat_label}** issue is within the **4-hour quality reporting window** — share your **Order ID** so we can check eligibility."
-                if within
-                else f"At **{elapsed_hours:.1f} hours**, a **{cat_label}** issue exceeds the **4-hour quality window** and cannot be auto-refunded."
+        rag_res = tool_search_policies(
+            query=f"{clean_msg} ({cat_label})",
+            lang=lang,
+            category_hint=category,
+            search_query=f"{cat_label} reporting refund review policy",
+        )
+        resolved_intent = memory.current_intent or self._intent_from_article_or_category(
+            rag_res.get("matched_articles", []), category, clean_msg.lower()
+        )
+        if category == "missing_item" and rag_res.get("grounded"):
+            msg = language_service.localize_template(
+                f"At **{elapsed_hours:.1f} hours**, the same missing item rule applies: elapsed time alone does not confirm or deny a refund — share your **Order ID**, missing item, and quantity (plus receipt or photo if available) so support can review the order.",
+                f"**{elapsed_hours:.1f} घंटे** पर भी गायब आइटम की वही नीति लागू होती है: केवल बीता समय रिफंड तय नहीं करता — कृपया अपना Order ID, आइटम व मात्रा साझा करें ताकि सपोर्ट समीक्षा कर सके।",
+                f"**{elapsed_hours:.1f} hours** par bhi missing item ka wahi rule lagu hota hai: sirf time se refund confirm ya deny nahi hota — Order ID aur missing item details share karein taaki support review kar sake.",
+                lang,
             )
         else:
-            rag_res = tool_search_policies(
-                query=f"{clean_msg} ({cat_label})",
-                lang=lang,
-                category_hint=category,
-                search_query=f"{cat_label} {elapsed_hours} hours time window refund policy",
-            )
             msg = rag_res["answer"]
 
         return AgentResponse(
             content=msg,
             action_taken="Follow-Up Policy Evaluation",
             tool_used="tool_search_policies",
-            intent=memory.current_intent or "Refund Eligibility",
+            tool_data=self._safe_rag_trace(rag_res, resolved_intent),
+            intent=resolved_intent,
             language=lang,
             suggested_replies=["View my recent orders", "What is your refund policy?"],
         )
@@ -1228,45 +1352,48 @@ class AgentOrchestrator:
             search_query=norm_msg,
         )
 
+        matched_arts = rag_res.get("matched_articles", [])
+        intent = self._intent_from_article_or_category(matched_arts, explicit_category, norm_msg)
+
         if rag_res.get("grounded", False):
-            intent = "Delivery Policy" if "delivery" in norm_msg else (
-                "Food Safety" if explicit_category == "food_safety" else (
-                    "Refund Eligibility" if "refund" in norm_msg else "General FAQ"
-                )
-            )
-            action_name = "Refund Policy Inquiry" if "refund" in norm_msg else "Support Inquiry"
+            action_name = "Refund Policy Inquiry" if ("refund" in norm_msg or explicit_category == "missing_item") else "Support Inquiry"
             return AgentResponse(
                 content=rag_res["answer"],
                 action_taken=action_name,
                 tool_used="tool_search_policies",
+                tool_data=self._safe_rag_trace(rag_res, intent),
                 sources=[],
                 intent=intent,
                 language=lang,
                 suggested_replies=["Track my order", "What is your refund policy?", "Can I cancel my order?"],
             )
 
-        # Deterministic policy fallback when vector retrieval yields no chunks but query concerns a supported policy domain
-        policy_domain_terms = ["policy", "delivery", "refund", "safety", "tamper", "seal", "missing", "wrong", "damaged", "hygiene", "packaging", "cancel", "payment"]
-        if explicit_category or any(t in norm_msg for t in policy_domain_terms):
-            from agent.tools import rag_pipeline
-            cat = explicit_category or ("delivery_policy" if "delivery" in norm_msg else "refund")
-            fallback_ans = rag_pipeline._synthesize_natural_offline_answer(
-                question=clean_msg,
-                chunks=[],
-                category_hint=cat,
-                lang=lang,
-            )
-            return AgentResponse(
-                content=self.guardrails.enforce_one_line(fallback_ans),
-                action_taken="Refund Policy Inquiry" if "refund" in norm_msg else "Policy Guidance",
-                tool_used="tool_search_policies",
-                sources=[],
-                intent="Delivery Policy" if "delivery" in norm_msg else ("Food Safety" if explicit_category == "food_safety" else "Refund Eligibility"),
-                language=lang,
-                suggested_replies=["Track my order", "What is your refund policy?", "Can I cancel my order?"],
-            )
+        # In-scope policy domain with empty retrieval -> offer support review; non-food domain -> polite redirect
+        if not self._is_in_scope_food_query(norm_msg, explicit_category):
+            return self._handle_general_query(clean_msg, lang)
 
-        return self._handle_general_query(clean_msg, lang)
+        review_msg = language_service.localize_template(
+            "I'd like to have our FoodieHelp support team review that policy question for you — please share your Order ID or ask to speak with a support agent.",
+            "कृपया अपना Order ID साझा करें ताकि FoodieHelp सपोर्ट टीम आपकी सहायता और समीक्षा कर सके।",
+            "Kripya apna Order ID share karein ya support agent se connect karne ko kahein taaki FoodieHelp aapke sawal ka review kar sake.",
+            lang,
+        )
+        return AgentResponse(
+            content=review_msg,
+            action_taken="Support Review Offered",
+            tool_used="tool_search_policies",
+            tool_data={
+                "intent": intent,
+                "matched_article_ids": [],
+                "retrieval_scores": [],
+                "fallback_reason": "empty_retrieval_in_scope_review",
+            },
+            sources=[],
+            intent=intent,
+            workflow_step="review_offered",
+            language=lang,
+            suggested_replies=["Track my order", "Speak to a human", "What is your refund policy?"],
+        )
 
     def _handle_ticket_status(self, ticket_id: str, customer_id: str, memory: ConversationMemory, lang: str) -> AgentResponse:
         res = tool_get_ticket_status(ticket_id=ticket_id, customer_id=customer_id, lang=lang)
@@ -1464,6 +1591,12 @@ class AgentOrchestrator:
         return AgentResponse(
             content=fallback,
             action_taken="Support Inquiry",
+            tool_data={
+                "intent": "Out-of-Scope Query",
+                "matched_article_ids": [],
+                "retrieval_scores": [],
+                "fallback_reason": "out_of_scope_no_policy_match",
+            },
             sources=[],
             intent="Out-of-Scope Query",
             language=lang,
@@ -1495,6 +1628,16 @@ class AgentOrchestrator:
         resp.content = self.guardrails.enforce_one_line(resp.content)
         resp.sources = []
         resp.language = lang
+
+        # Log routing trace (intent, matched article IDs, retrieval scores, fallback reason) WITHOUT PII or secrets
+        trace = resp.tool_data if isinstance(resp.tool_data, dict) else {}
+        routing_logger.info(
+            "route_trace intent=%s matched_articles=%s retrieval_scores=%s fallback_reason=%s",
+            resp.intent,
+            trace.get("matched_article_ids", []),
+            trace.get("retrieval_scores", []),
+            trace.get("fallback_reason", "none"),
+        )
 
         # Update structured memory & persist
         if resp.intent != memory.current_intent:

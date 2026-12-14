@@ -269,10 +269,11 @@ def tool_search_policies(
     category_hint: Optional[str] = None,
     search_query: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Retrieve grounded knowledge and answer from policy docs."""
-    return rag_pipeline.answer_question(
+    """Retrieve grounded knowledge and answer from policy docs with internal article metadata."""
+    res = rag_pipeline.answer_question(
         question=query,
         lang=lang,
         category_hint=category_hint,
         search_query=search_query,
     )
+    return res

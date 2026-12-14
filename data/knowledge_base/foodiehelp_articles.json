@@ -1,0 +1,119 @@
+{
+  "title": "FoodieHelp | India food delivery support",
+  "reviewed": "2026-12-14",
+  "scope": "Independent educational adaptation for a synthetic FoodieHelp demo. This is a summary of selected public terms, not an official Zomato document, affiliation, or authorization to act on Zomato orders. Excludes dining reservations, subscriptions, grocery and train orders.",
+  "sources": {
+    "Z": {"name": "Zomato Terms of Service, India, food ordering and delivery", "url": "https://www.zomato.com/policies/terms-of-service/"},
+    "S": {"name": "FDA general food tampering precautions, safety guidance only", "url": "https://www.fda.gov/food/buy-store-serve-safe-food/food-tampering-extra-ounce-caution"},
+    "D": {"name": "Proposed FoodieHelp demo handling. No Zomato policy implied."}
+  },
+  "articles": [
+    {
+      "id": "DEL01",
+      "title": "Standard delivery policy and ETA",
+      "aliases": ["delivery time", "how long does standard delivery take", "delivery kab hogi", "डिलीवरी में कितना समय लगेगा"],
+      "source": "Z",
+      "section": "Food ordering, clause j",
+      "reference": "Quoted delivery and pickup times are estimates.",
+      "answer": "Delivery time varies by order. Check the estimate shown for your order. Share your FoodieHelp order ID if you want me to check its current status."
+    },
+    {
+      "id": "DEL02",
+      "title": "Late delivery and compensation",
+      "aliases": ["late order", "delay coupon", "order late hai"],
+      "source": "Z",
+      "section": "On Time Delivery, clause f",
+      "reference": "A delay coupon depends on an eligible order and applicable exclusions. Its value is shown in the offer.",
+      "answer": "A late delivery does not automatically qualify for compensation. Check whether your order included an on-time offer and whether its conditions were met. Share the order ID for a review."
+    },
+    {
+      "id": "CAN01",
+      "title": "Customer cancellation and fees",
+      "aliases": ["cancel order", "cancellation charges", "preparing", "cancel karna hai"],
+      "source": "Z",
+      "section": "Cancellation, clause m(i)",
+      "reference": "Customer cancellation, inaccurate delivery information or being unreachable can result in charges covering affected order components.",
+      "answer": "Cancellation charges may apply. Check the amount shown before confirming. If no fee estimate is available, ask support to confirm it first."
+    },
+    {
+      "id": "CAN02",
+      "title": "Restaurant or platform cancelled",
+      "aliases": ["out of stock", "technical cancellation", "restaurant cancelled my order"],
+      "source": "Z",
+      "section": "Cancellation, clause m(ii)",
+      "reference": "When the service or a partner causes cancellation, customer cancellation damages do not apply. Eligible paid amounts are reversed.",
+      "answer": "If the restaurant, delivery partner or platform caused the cancellation, you should not incur a customer cancellation penalty. Check the refund record for any eligible amount."
+    },
+    {
+      "id": "REF01",
+      "title": "Refund method and timing",
+      "aliases": ["money not credited", "refund pending", "paisa kab aayega"],
+      "source": "Z",
+      "section": "Refunds, clause l(v)",
+      "reference": "Refunds normally follow the payment route unless provided as credits. Bank processing affects timing.",
+      "answer": "Check the approved refund method and reference. For a bank refund, posting time depends on your bank. If you share the order ID, I can check the demo refund record."
+    },
+    {
+      "id": "REF02",
+      "title": "Refund approval and platform fees",
+      "aliases": ["full refund", "platform charge", "replacement"],
+      "source": "Z",
+      "section": "Refunds, clauses l(i–ii) and m(ii)",
+      "reference": "Restaurant approval governs order resolutions. Platform service charges are generally excluded except for qualifying service-side cancellations.",
+      "answer": "A refund or replacement depends on review. Platform fees may be treated separately. Check the approved breakdown before assuming the full bill will be returned."
+    },
+    {
+      "id": "MIS01",
+      "title": "Missing item and reporting window",
+      "aliases": ["missing dish", "incomplete delivery", "item missing after 48 hours", "two days ago", "ek item nahi mila", "आइटम नहीं मिला"],
+      "source": "D",
+      "related": "Z, food ordering clauses b and l(iii)",
+      "reference": "The reviewed general terms do not establish a universal missing-item cutoff. This workflow is a demo recommendation.",
+      "answer": "Report the missing item as soon as possible. Share the order ID, missing item and quantity, and keep the receipt and a photo of what arrived if available. Elapsed time alone does not let me confirm or deny a refund under this reference. Support needs to review the order."
+    },
+    {
+      "id": "QLT01",
+      "title": "Wrong order, spillage or poor quality",
+      "aliases": ["wrong dish", "leaking container", "cold food", "foreign object", "galat khana"],
+      "source": "Z",
+      "section": "Order complaints, clause l(iii)",
+      "reference": "Complaint resolution requires supporting evidence for issues such as mismatches, spills and poor quality.",
+      "answer": "Share your order ID, what you expected and what arrived. Keep clear photos of the items, packaging and receipt for review. A refund or replacement needs verification."
+    },
+    {
+      "id": "SAFE01",
+      "title": "Food safety and broken tamper seal",
+      "aliases": ["tamper seal policy", "bag arrived open", "seal broken", "damaged packaging", "seal tuti hai", "सील टूटी है"],
+      "source": "S",
+      "related": "D for reporting steps",
+      "reference": "General safety precaution for suspected tampering. No specific Zomato packaging guarantee or compensation rule is implied.",
+      "answer": "If the seal is broken or you suspect tampering, do not eat the food. Keep it separate, photograph the package and label if safe, and report it promptly to support with your order ID. A resolution requires review."
+    },
+    {
+      "id": "DIET01",
+      "title": "Vegetarian, non-vegetarian or dietary mismatch",
+      "aliases": ["veg instead of non veg", "non veg instead of veg", "wrong dietary item", "allergen concern"],
+      "source": "D",
+      "related": "Z, wrong-order evidence under l(iii)",
+      "reference": "Proposed priority complaint workflow.",
+      "answer": "Avoid eating an item that may conflict with your dietary needs. Keep the label and receipt. Share the order ID and the item ordered versus received for priority review. A complaint or refund is only confirmed after the system records it."
+    },
+    {
+      "id": "INS01",
+      "title": "Special preparation instructions",
+      "aliases": ["less spicy", "no onion", "cooking note ignored"],
+      "source": "Z",
+      "section": "Instructions, clause l(iv)",
+      "reference": "Preparation requests are best effort. An unmet preference alone does not establish refund entitlement.",
+      "answer": "A missed cooking preference alone does not guarantee a refund. If the dish itself is wrong or there is a dietary concern, please describe that separately so it can be reviewed."
+    },
+    {
+      "id": "HELP01",
+      "title": "Human review and ticket tracking",
+      "aliases": ["human agent", "ticket status", "complaint history", "support se baat"],
+      "source": "D",
+      "reference": "FoodieHelp demo ticket procedure.",
+      "answer": "Share an existing ticket ID to check its recorded status. For a new issue, describe the problem and the affected order. A ticket is confirmed only when a reference is returned."
+    }
+  ]
+}
