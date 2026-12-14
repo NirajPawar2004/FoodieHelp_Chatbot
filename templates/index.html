@@ -1,77 +1,108 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>FoodieHelp — Customer Support</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
+  <title>FoodieHelp — AI Customer Support</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet">
   <style>
     :root {
       --primary: #FF5722;
       --primary-dark: #E64A19;
-      --primary-light: #FFCCBC;
-      --bg: #F4F6F8;
+      --primary-soft: #FFF7ED;
+      --primary-border: #FDBA74;
+      --bg: #F6F7F9;
       --card-bg: #FFFFFF;
       --text: #1F2937;
       --text-muted: #6B7280;
       --border: #E5E7EB;
-      --user-bubble: #FF5722;
-      --agent-bubble: #FFFFFF;
-      --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-      --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
-      --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+      --success: #059669;
+      --warning: #D97706;
+      --danger: #DC2626;
+      --info: #2563EB;
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+      --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.07);
     }
 
-    * {
+    *,
+    *::before,
+    *::after {
       box-sizing: border-box;
       margin: 0;
       padding: 0;
     }
 
+    html,
     body {
-      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      height: 100%;
+      width: 100%;
+      overflow-x: hidden;
+    }
+
+    body {
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
       background: var(--bg);
       color: var(--text);
-      height: 100vh;
+      height: 100dvh;
       display: flex;
       flex-direction: column;
     }
 
-    /* Top Navigation Header */
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      border: 0;
+    }
+
+    /* Header */
     header {
       background: #FFFFFF;
       border-bottom: 1px solid var(--border);
-      padding: 14px 24px;
+      padding: 12px 18px;
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 12px;
       box-shadow: var(--shadow-sm);
       flex-shrink: 0;
+      flex-wrap: wrap;
     }
 
     .brand {
       display: flex;
       align-items: center;
       gap: 12px;
+      min-width: 0;
     }
 
     .brand-logo {
-      width: 40px;
-      height: 40px;
+      width: 38px;
+      height: 38px;
       background: linear-gradient(135deg, #FF6F00 0%, #FF3D00 100%);
       color: white;
       border-radius: 10px;
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 20px;
-      box-shadow: 0 2px 8px rgba(255, 87, 34, 0.3);
+      font-size: 19px;
+      flex-shrink: 0;
+    }
+
+    .brand-info {
+      min-width: 0;
     }
 
     .brand-info h1 {
-      font-size: 17px;
+      font-size: 16px;
       font-weight: 700;
       color: var(--text);
       line-height: 1.2;
@@ -82,40 +113,49 @@
       align-items: center;
       gap: 6px;
       font-size: 12px;
-      color: #10B981;
+      color: var(--success);
       font-weight: 600;
+      margin-top: 3px;
+    }
+
+    .status-indicator.offline {
+      color: var(--danger);
     }
 
     .status-dot {
       width: 8px;
       height: 8px;
-      background-color: #10B981;
+      background-color: var(--success);
       border-radius: 50%;
-      animation: pulse 2s infinite;
+      flex-shrink: 0;
     }
 
-    @keyframes pulse {
-      0% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.5; transform: scale(1.1); }
-      100% { opacity: 1; transform: scale(1); }
+    .status-indicator.offline .status-dot {
+      background-color: var(--danger);
     }
 
     .header-actions {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 8px;
+      flex-wrap: wrap;
     }
 
     .btn-outline {
-      background: white;
+      background: #FFFFFF;
       border: 1px solid var(--border);
       color: var(--text);
-      padding: 7px 14px;
+      padding: 8px 12px;
+      min-height: 38px;
       border-radius: 8px;
-      font-size: 13px;
+      font-family: inherit;
+      font-size: 12.5px;
       font-weight: 600;
       cursor: pointer;
-      transition: all 0.2s;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 0.15s, border-color 0.15s;
     }
 
     .btn-outline:hover {
@@ -123,18 +163,28 @@
       border-color: #D1D5DB;
     }
 
-    /* Main Container */
+    .btn-outline:focus-visible,
+    .topic-chip:focus-visible,
+    .btn-send:focus-visible,
+    .card-action-btn:focus-visible,
+    .feedback-btn:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+
+    /* Main Layout */
     .chat-wrapper {
       flex: 1;
       display: flex;
       justify-content: center;
       overflow: hidden;
-      padding: 16px 20px 24px;
+      padding: 12px;
+      min-height: 0;
     }
 
     .chat-box {
       width: 100%;
-      max-width: 860px;
+      max-width: 900px;
       background: var(--card-bg);
       border: 1px solid var(--border);
       border-radius: 16px;
@@ -142,55 +192,70 @@
       flex-direction: column;
       box-shadow: var(--shadow-md);
       overflow: hidden;
+      min-height: 0;
     }
 
-    /* Quick Help Topics Carousel */
+    /* Responsive Wrapping Quick Actions (Zero Horizontal Scrollbar) */
     .topics-bar {
-      padding: 12px 18px;
+      padding: 10px 14px;
       background: #FAFAFA;
       border-bottom: 1px solid var(--border);
       display: flex;
-      gap: 8px;
-      overflow-x: auto;
-      white-space: nowrap;
+      flex-wrap: wrap;
+      gap: 7px;
+      overflow-x: visible;
+      flex-shrink: 0;
     }
 
     .topic-chip {
-      background: white;
+      background: #FFFFFF;
       border: 1px solid var(--border);
       color: #374151;
-      font-size: 12.5px;
+      font-family: inherit;
+      font-size: 12px;
       font-weight: 600;
-      padding: 6px 14px;
-      border-radius: 20px;
+      padding: 6px 11px;
+      min-height: 34px;
+      border-radius: 999px;
       cursor: pointer;
-      transition: all 0.2s;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
+      white-space: nowrap;
     }
 
     .topic-chip:hover {
-      background: #FFF7ED;
+      background: var(--primary-soft);
       color: #C2410C;
-      border-color: #FDBA74;
+      border-color: var(--primary-border);
     }
 
-    /* Messages History */
+    .topic-chip.human-chip {
+      border-color: #FED7AA;
+      background: #FFFBF5;
+      color: #C2410C;
+    }
+
+    /* Messages Viewport */
     .messages-container {
       flex: 1;
-      padding: 20px;
+      padding: 16px;
       overflow-y: auto;
+      overflow-x: hidden;
       display: flex;
       flex-direction: column;
-      gap: 18px;
+      gap: 14px;
       background: #F9FAFB;
+      min-height: 0;
+      scroll-behavior: smooth;
     }
 
     .msg-group {
       display: flex;
-      gap: 12px;
-      max-width: 82%;
+      gap: 10px;
+      max-width: 88%;
+      min-width: 0;
     }
 
     .msg-group.user {
@@ -203,77 +268,315 @@
     }
 
     .avatar {
-      width: 36px;
-      height: 36px;
+      width: 34px;
+      height: 34px;
       border-radius: 50%;
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 17px;
+      font-size: 16px;
       flex-shrink: 0;
       background: #E5E7EB;
     }
 
     .msg-group.user .avatar {
       background: var(--primary);
-      color: white;
+      color: #FFFFFF;
+    }
+
+    .msg-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+      max-width: 100%;
     }
 
     .msg-content {
-      padding: 14px 18px;
+      padding: 11px 14px;
       border-radius: 14px;
       font-size: 14px;
-      line-height: 1.55;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
       word-break: break-word;
       box-shadow: var(--shadow-sm);
     }
 
     .msg-group.user .msg-content {
-      background: var(--user-bubble);
-      color: white;
-      border-bottom-right-radius: 3px;
+      background: var(--primary);
+      color: #FFFFFF;
+      border-bottom-right-radius: 4px;
     }
 
     .msg-group.assistant .msg-content {
-      background: var(--agent-bubble);
+      background: #FFFFFF;
       color: var(--text);
-      border-bottom-left-radius: 3px;
+      border-bottom-left-radius: 4px;
       border: 1px solid var(--border);
     }
 
-    .badge-action {
-      display: inline-block;
-      font-size: 11px;
-      font-weight: 700;
-      background: #EFF6FF;
-      color: #1D4ED8;
-      padding: 2px 10px;
-      border-radius: 12px;
-      margin-bottom: 8px;
-      border: 1px solid #DBEAFE;
+    .msg-content code {
+      background: rgba(0, 0, 0, 0.06);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 12.5px;
     }
 
-    /* Confirmation Box */
+    .msg-group.user .msg-content code {
+      background: rgba(255, 255, 255, 0.22);
+    }
+
+    .msg-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 11px;
+      color: var(--text-muted);
+      padding: 0 4px;
+      flex-wrap: wrap;
+    }
+
+    .msg-group.user .msg-meta {
+      justify-content: flex-end;
+    }
+
+    /* Typing Animation */
+    .typing-dots {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-left: 6px;
+      vertical-align: middle;
+    }
+
+    .typing-dots span {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--primary);
+      display: inline-block;
+      animation: bounceDot 1.1s infinite ease-in-out both;
+    }
+
+    .typing-dots span:nth-child(2) {
+      animation-delay: 0.18s;
+    }
+
+    .typing-dots span:nth-child(3) {
+      animation-delay: 0.36s;
+    }
+
+    @keyframes bounceDot {
+
+      0%,
+      80%,
+      100% {
+        transform: scale(0.6);
+        opacity: 0.4;
+      }
+
+      40% {
+        transform: scale(1);
+        opacity: 1;
+      }
+    }
+
+    /* Interactive Cards */
+    .support-card {
+      background: #FFFFFF;
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--primary);
+      border-radius: 12px;
+      padding: 12px 14px;
+      box-shadow: var(--shadow-sm);
+      font-size: 13px;
+      max-width: 100%;
+    }
+
+    .support-card.refund-card {
+      border-left-color: var(--info);
+    }
+
+    .support-card.ticket-card {
+      border-left-color: var(--warning);
+    }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+
+    .card-title {
+      font-weight: 700;
+      font-size: 14px;
+      color: var(--text);
+    }
+
+    .card-subtitle {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .status-badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+      white-space: nowrap;
+    }
+
+    .badge-placed,
+    .badge-open {
+      background: #EFF6FF;
+      color: #1D4ED8;
+    }
+
+    .badge-preparing,
+    .badge-in_progress {
+      background: #FFFBEB;
+      color: #B45309;
+    }
+
+    .badge-out {
+      background: #FFF7ED;
+      color: #C2410C;
+    }
+
+    .badge-delivered,
+    .badge-resolved,
+    .badge-approved_demo {
+      background: #ECFDF5;
+      color: #047857;
+    }
+
+    .badge-cancelled,
+    .badge-escalated {
+      background: #FEF2F2;
+      color: #B91C1C;
+    }
+
+    .badge-refunded {
+      background: #EEF2FF;
+      color: #4338CA;
+    }
+
+    .badge-closed {
+      background: #F3F4F6;
+      color: #4B5563;
+    }
+
+    .card-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+      gap: 8px;
+      margin: 8px 0;
+      padding: 8px 0;
+      border-top: 1px solid #F3F4F6;
+      border-bottom: 1px solid #F3F4F6;
+    }
+
+    .card-field-label {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .card-field-val {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      overflow-wrap: anywhere;
+    }
+
+    /* Timeline */
+    .timeline-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+    }
+
+    .tl-step {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: #F3F4F6;
+      color: #6B7280;
+      font-weight: 600;
+    }
+
+    .tl-step.completed {
+      background: #ECFDF5;
+      color: #047857;
+    }
+
+    .tl-step.current {
+      background: var(--primary-soft);
+      color: #C2410C;
+      border: 1px solid var(--primary-border);
+    }
+
+    .tl-step.terminal {
+      background: #FEF2F2;
+      color: #B91C1C;
+    }
+
+    .card-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+
+    .card-action-btn {
+      background: #FFFFFF;
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 10px;
+      min-height: 32px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .card-action-btn:hover {
+      background: var(--primary-soft);
+      border-color: var(--primary-border);
+      color: #C2410C;
+    }
+
+    /* Confirmation & Error Action Boxes */
     .confirmation-box {
-      margin-top: 12px;
+      margin-top: 8px;
       background: #FFFBEB;
       border: 1px solid #FCD34D;
       border-radius: 10px;
-      padding: 12px 14px;
+      padding: 10px 12px;
     }
 
     .confirmation-actions {
       display: flex;
-      gap: 10px;
-      margin-top: 10px;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
     }
 
     .btn-confirm {
       background: #DC2626;
       color: white;
       border: none;
-      padding: 7px 16px;
+      padding: 7px 14px;
+      min-height: 36px;
       border-radius: 6px;
+      font-family: inherit;
       font-weight: 700;
       font-size: 12.5px;
       cursor: pointer;
@@ -281,46 +584,109 @@
 
     .btn-keep {
       background: white;
-      color: #4B5563;
+      color: #374151;
       border: 1px solid #D1D5DB;
-      padding: 7px 16px;
+      padding: 7px 14px;
+      min-height: 36px;
       border-radius: 6px;
+      font-family: inherit;
       font-weight: 600;
       font-size: 12.5px;
       cursor: pointer;
     }
 
-    /* Policy Reference Pill */
-    .policy-pill {
-      margin-top: 10px;
-      font-size: 11.5px;
-      color: #4B5563;
-      background: #F3F4F6;
-      padding: 4px 10px;
+    .btn-retry {
+      background: var(--primary);
+      color: white;
+      border: none;
+      padding: 6px 12px;
       border-radius: 6px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      margin-top: 8px;
       display: inline-block;
-      border: 1px solid #E5E7EB;
+    }
+
+    /* Feedback Buttons */
+    .feedback-group {
+      display: inline-flex;
+      gap: 4px;
+      align-items: center;
+    }
+
+    .feedback-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      cursor: pointer;
+      padding: 2px 6px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .feedback-btn:hover,
+    .feedback-btn.selected {
+      background: #FFFFFF;
+      border-color: var(--border);
+      color: var(--primary);
+    }
+
+    /* Suggested Replies */
+    .suggested-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    .suggested-btn {
+      background: #FFFFFF;
+      border: 1px solid #FED7AA;
+      color: #C2410C;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .suggested-btn:hover {
+      background: var(--primary-soft);
     }
 
     /* Input Footer */
     .input-bar {
-      padding: 14px 18px;
+      padding: 10px 14px 6px;
       background: #FFFFFF;
       border-top: 1px solid var(--border);
       display: flex;
-      gap: 12px;
+      gap: 8px;
       align-items: center;
+      flex-shrink: 0;
+    }
+
+    .demo-footer {
+      background: #FFFFFF;
+      color: #9CA3AF;
+      font-size: 11px;
+      text-align: center;
+      padding: 0 14px 8px;
+      flex-shrink: 0;
     }
 
     .input-field {
       flex: 1;
-      padding: 12px 16px;
+      min-width: 0;
+      min-height: 44px;
+      padding: 10px 14px;
       border-radius: 10px;
       border: 1px solid var(--border);
       font-family: inherit;
       font-size: 14px;
       outline: none;
-      transition: border-color 0.2s;
     }
 
     .input-field:focus {
@@ -331,200 +697,870 @@
       background: var(--primary);
       color: white;
       border: none;
-      padding: 0 22px;
-      height: 44px;
+      padding: 0 20px;
+      min-height: 44px;
       border-radius: 10px;
+      font-family: inherit;
       font-weight: 700;
       font-size: 14px;
       cursor: pointer;
-      transition: background 0.2s;
+      flex-shrink: 0;
     }
 
-    .btn-send:hover {
+    .btn-send:hover:not(:disabled) {
       background: var(--primary-dark);
+    }
+
+    .btn-send:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    /* Conversation History Drawer Modal */
+    .history-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(17, 24, 39, 0.45);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+
+    .history-backdrop.open {
+      display: flex;
+    }
+
+    .history-modal {
+      background: #FFFFFF;
+      border-radius: 14px;
+      width: 100%;
+      max-width: 460px;
+      max-height: 80vh;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 20px 30px rgba(0, 0, 0, 0.18);
+      overflow: hidden;
+    }
+
+    .history-header {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .history-list {
+      padding: 12px 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1;
+    }
+
+    .history-item {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      cursor: pointer;
+      text-align: left;
+      background: #FFFFFF;
+      font-family: inherit;
+      width: 100%;
+    }
+
+    .history-item.active {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+    }
+
+    .history-footer {
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* Mobile Adjustments */
+    @media (max-width: 600px) {
+      header {
+        padding: 10px 12px;
+      }
+
+      .chat-wrapper {
+        padding: 6px;
+      }
+
+      .chat-box {
+        border-radius: 12px;
+      }
+
+      .topics-bar {
+        padding: 8px 10px;
+        gap: 6px;
+      }
+
+      .topic-chip {
+        font-size: 11.5px;
+        padding: 6px 10px;
+        min-height: 36px;
+      }
+
+      .messages-container {
+        padding: 12px 10px;
+      }
+
+      .msg-group {
+        max-width: 96%;
+      }
+
+      .btn-send {
+        padding: 0 14px;
+      }
     }
   </style>
 </head>
+
 <body>
 
-  <!-- Top App Bar -->
   <header>
     <div class="brand">
-      <div class="brand-logo">🍔</div>
+      <div class="brand-logo" aria-hidden="true">🍔</div>
       <div class="brand-info">
         <h1>FoodieHelp Support</h1>
-        <div class="status-indicator">
+        <div id="statusIndicator" class="status-indicator" role="status">
           <span class="status-dot"></span>
-          <span>Online • Typically replies instantly</span>
+          <span id="statusText">Online • Ready to assist</span>
         </div>
       </div>
     </div>
     <div class="header-actions">
-      <button class="btn-outline" onclick="resetChat()">🔄 New Conversation</button>
+      <button type="button" id="historyBtn" class="btn-outline" aria-label="Open Conversation History">🕒
+        History</button>
+      <button type="button" id="newConvBtn" class="btn-outline" aria-label="Start New Conversation">🔄 New
+        Conversation</button>
     </div>
   </header>
 
-  <!-- Main Chat Center -->
-  <div class="chat-wrapper">
-    <div class="chat-box">
+  <main class="chat-wrapper">
+    <section class="chat-box" aria-label="Customer Support Chat">
 
-      <!-- Quick Topics Navigation -->
-      <div class="topics-bar">
-        <button class="topic-chip" onclick="sendQuickPrompt('Where is my order?')">📍 Track My Order</button>
-        <button class="topic-chip" onclick="sendQuickPrompt('Can I cancel my order while it is Preparing?')">⏱️ Order Cancellation Policy</button>
-        <button class="topic-chip" onclick="sendQuickPrompt('An item was missing from my order. How do I get a refund?')">💰 Missing Item Refund</button>
-        <button class="topic-chip" onclick="sendQuickPrompt('I received non-vegetarian food instead of vegetarian!')">⚠️ Wrong Food / Dietary Violation</button>
-        <button class="topic-chip" onclick="sendQuickPrompt('What is your packaging and tamper seal policy?')">🛡️ Food Safety & Tamper Seal</button>
-        <button class="topic-chip" onclick="sendQuickPrompt('Connect me to a human support executive')">🤝 Speak with Human Agent</button>
-      </div>
+      <!-- Responsive Wrapping Quick Actions (No horizontal scrollbar) -->
+      <nav class="topics-bar" aria-label="Quick support actions">
+        <button type="button" class="topic-chip" data-prompt="Track my order">📍 Track My Order</button>
+        <button type="button" class="topic-chip" data-prompt="I want to cancel my order">✖️ Cancel Order</button>
+        <button type="button" class="topic-chip" data-prompt="Check refund status">💳 Refund Status</button>
+        <button type="button" class="topic-chip" data-prompt="An item was missing from my order">📦 Missing
+          Item</button>
+        <button type="button" class="topic-chip" data-prompt="I received wrong food in my order">🍽️ Wrong Food</button>
+        <button type="button" class="topic-chip" data-prompt="My delivery is running late">⏱️ Late Delivery</button>
+        <button type="button" class="topic-chip" data-prompt="I have a payment issue with my order">💰 Payment
+          Issue</button>
+        <button type="button" class="topic-chip" data-prompt="What is your food safety and tamper seal policy?">🛡️ Food
+          Safety</button>
+        <button type="button" class="topic-chip human-chip" data-prompt="I want to speak to a human">🤝 Speak to
+          Human</button>
+      </nav>
+
+      <!-- Live Screen Reader Announcement Region -->
+      <div id="srAnnouncer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 
       <!-- Messages Viewport -->
-      <div id="messagesContainer" class="messages-container">
-        <!-- Rendered via JavaScript -->
-      </div>
+      <div id="messagesContainer" class="messages-container" role="log" aria-label="Chat messages"></div>
 
-      <!-- User Input Bar -->
-      <div class="input-bar">
-        <input 
-          type="text" 
-          id="chatInput" 
-          class="input-field" 
-          placeholder="Ask a question or enter your Order ID (e.g. 'Status of ORD1001')..."
-          onkeydown="if(event.key === 'Enter') handleSend()"
-        >
-        <button class="btn-send" onclick="handleSend()">Send</button>
-      </div>
+      <!-- Input Bar -->
+      <form id="chatForm" class="input-bar" autocomplete="off">
+        <label for="chatInput" class="sr-only">Message FoodieHelp Support</label>
+        <input type="text" id="chatInput" class="input-field"
+          placeholder="Ask about an Order ID (e.g. ORD1001), Ticket ID (TIK-1001), refund, or policy..."
+          aria-label="Message FoodieHelp Support" maxlength="2000">
+        <button type="submit" id="sendBtn" class="btn-send" aria-label="Send message">Send</button>
+      </form>
+      <footer class="demo-footer">Sample data for demonstration</footer>
 
+    </section>
+  </main>
+
+  <!-- Conversation History Modal -->
+  <div id="historyBackdrop" class="history-backdrop" role="dialog" aria-modal="true" aria-labelledby="historyTitle">
+    <div class="history-modal">
+      <div class="history-header">
+        <strong id="historyTitle">Conversation History</strong>
+        <button type="button" id="closeHistoryBtn" class="btn-outline" aria-label="Close History">✕</button>
+      </div>
+      <div id="historyList" class="history-list"></div>
+      <div class="history-footer">
+        <button type="button" id="clearHistoryBtn" class="btn-outline"
+          style="color: #DC2626; border-color: #FECACA;">🗑️ Clear History</button>
+        <button type="button" id="historyNewBtn" class="btn-outline">➕ New Chat</button>
+      </div>
     </div>
   </div>
 
   <script>
-    let pendingConfirmation = null;
-    let messages = [];
+    const CUSTOMER_ID = "CUST001";
+    const STORAGE_SESSION_KEY = "foodiehelp_session_id";
+    const STORAGE_CONVS_KEY = "foodiehelp_conversations_v2";
+    const STORAGE_ACTIVE_KEY = "foodiehelp_active_conv_v2";
+    const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
-    window.addEventListener("DOMContentLoaded", () => {
-      renderWelcome();
-    });
+    let sessionId = localStorage.getItem(STORAGE_SESSION_KEY) || generateId("sess");
+    localStorage.setItem(STORAGE_SESSION_KEY, sessionId);
 
-    function renderWelcome() {
-      messages = [{
+    let conversations = loadStoredConversations();
+    let activeConversationId = localStorage.getItem(STORAGE_ACTIVE_KEY);
+    if (!activeConversationId || !conversations[activeConversationId]) {
+      activeConversationId = createNewConversationRecord();
+    }
+
+    let activeController = null;
+    let activeRequestId = null;
+    let isSending = false;
+
+    function generateId(prefix) {
+      return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    }
+
+    function nowTimeLabel() {
+      const d = new Date();
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+
+    function loadStoredConversations() {
+      try {
+        const raw = localStorage.getItem(STORAGE_CONVS_KEY);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        const now = Date.now();
+        const cleaned = {};
+        for (const [cid, conv] of Object.entries(parsed)) {
+          if (conv && (!conv.updatedAt || (now - conv.updatedAt) <= RETENTION_MS)) {
+            cleaned[cid] = conv;
+          }
+        }
+        return cleaned;
+      } catch {
+        return {};
+      }
+    }
+
+    function persistConversations() {
+      try {
+        localStorage.setItem(STORAGE_CONVS_KEY, JSON.stringify(conversations));
+        localStorage.setItem(STORAGE_ACTIVE_KEY, activeConversationId);
+      } catch {
+        // Ignore storage quota issues safely
+      }
+    }
+
+    function createWelcomeMessage() {
+      return {
+        id: generateId("msg"),
         role: "assistant",
-        action: "FoodieHelp Support",
-        content: `👋 Welcome to **FoodieHelp Support** — share your Order ID or ask about food orders, restaurants, refunds, cancellations, or delivery policies.`,
-        sources: []
-      }];
-      renderMessages();
+        content: "👋 Welcome to **FoodieHelp Support** — share your Order ID or ask about food orders, restaurants, refunds, cancellations, or delivery policies.",
+        timestamp: nowTimeLabel(),
+        isWelcome: true,
+        cards: [],
+        suggested_replies: ["Track my order", "What is your refund policy?", "Show my previous complaints"]
+      };
+    }
+
+    function createNewConversationRecord() {
+      const cid = generateId("conv");
+      conversations[cid] = {
+        id: cid,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        pendingConfirmation: null,
+        messages: [createWelcomeMessage()]
+      };
+      activeConversationId = cid;
+      persistConversations();
+      return cid;
+    }
+
+    function activeConv() {
+      if (!conversations[activeConversationId]) {
+        createNewConversationRecord();
+      }
+      return conversations[activeConversationId];
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function formatMarkdown(text) {
+      if (!text) return "";
+      const safe = escapeHtml(text);
+      return safe
+        .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
+        .replace(/`(.*?)`/g, "<code>$1</code>")
+        .replace(/\n/g, "<br>");
+    }
+
+    function badgeClassForStatus(status) {
+      const s = String(status || "").toLowerCase().replace(/\s+/g, "_");
+      if (s === "placed") return "badge-placed";
+      if (s === "preparing") return "badge-preparing";
+      if (s === "out_for_delivery") return "badge-out";
+      if (s === "delivered") return "badge-delivered";
+      if (s === "cancelled") return "badge-cancelled";
+      if (s === "refunded") return "badge-refunded";
+      if (s === "approved_demo") return "badge-approved_demo";
+      if (s === "escalated") return "badge-escalated";
+      if (s === "in_progress") return "badge-in_progress";
+      if (s === "resolved") return "badge-delivered";
+      if (s === "closed") return "badge-closed";
+      return "badge-open";
+    }
+
+    function buildCardElement(card) {
+      const wrap = document.createElement("div");
+
+      if (card.card_type === "order") {
+        wrap.className = "support-card";
+        const statusCls = badgeClassForStatus(card.status);
+        let contextLabel = "Order Date";
+        let contextValue = card.order_date_time || "—";
+
+        if (card.estimated_delivery_time && ["Placed", "Preparing", "Out for Delivery"].includes(card.status)) {
+          contextLabel = "Estimated Arrival";
+          contextValue = card.estimated_delivery_time;
+        } else if (card.status === "Delivered") {
+          contextLabel = "Delivered At";
+          contextValue = card.delivered_at || card.order_date_time || "Confirmed";
+        } else if (card.status === "Cancelled") {
+          contextLabel = "Cancellation Reason";
+          contextValue = card.cancellation_reason || "Cancelled on record";
+        } else if (card.status === "Refunded") {
+          contextLabel = "Refund Reference";
+          contextValue = `${card.refund_reference || "Recorded"} (₹${Number(card.refund_amount || 0).toFixed(2)})`;
+        }
+
+        const timelineHtml = (card.timeline && card.timeline.stages)
+          ? `<div class="timeline-row" aria-label="Order timeline">${card.timeline.stages.map(st =>
+            `<span class="tl-step ${escapeHtml(st.state)}">${st.state === "completed" ? "✓ " : ""}${escapeHtml(st.label)}</span>`
+          ).join("")}</div>`
+          : "";
+
+        const actionsHtml = (card.actions && card.actions.length)
+          ? `<div class="card-actions">${card.actions.map(a =>
+            `<button type="button" class="card-action-btn" data-quick-prompt="${escapeHtml(a.prompt)}">${escapeHtml(a.label)}</button>`
+          ).join("")}</div>`
+          : "";
+
+        wrap.innerHTML = `
+          <div class="card-header">
+            <div>
+              <div class="card-title">${escapeHtml(card.restaurant_name)}</div>
+              <div class="card-subtitle">Order #${escapeHtml(card.order_id)} • ${escapeHtml(card.order_date_time || "")}</div>
+            </div>
+            <span class="status-badge ${statusCls}">${escapeHtml(card.status)}</span>
+          </div>
+          <div class="card-grid">
+            <div>
+              <div class="card-field-label">Order Amount</div>
+              <div class="card-field-val">₹${Number(card.order_amount || 0).toFixed(2)}</div>
+            </div>
+            <div>
+              <div class="card-field-label">Payment Method</div>
+              <div class="card-field-val">${escapeHtml(card.payment_method || "—")}</div>
+            </div>
+            <div>
+              <div class="card-field-label">${escapeHtml(contextLabel)}</div>
+              <div class="card-field-val">${escapeHtml(contextValue)}</div>
+            </div>
+          </div>
+          ${timelineHtml}
+          ${actionsHtml}
+        `;
+      } else if (card.card_type === "refund") {
+        wrap.className = "support-card refund-card";
+        const statusCls = badgeClassForStatus(card.refund_status);
+        wrap.innerHTML = `
+          <div class="card-header">
+            <div>
+              <div class="card-title">Refund ${escapeHtml(card.refund_id)} ${card.is_simulated ? "• Demo Request" : ""}</div>
+              <div class="card-subtitle">Related Order #${escapeHtml(card.order_id)}</div>
+            </div>
+            <span class="status-badge ${statusCls}">${escapeHtml(card.refund_status)}</span>
+          </div>
+          <div class="card-grid">
+            <div>
+              <div class="card-field-label">Eligible Amount</div>
+              <div class="card-field-val">₹${Number(card.eligible_amount || 0).toFixed(2)}</div>
+            </div>
+            <div>
+              <div class="card-field-label">Approved Amount</div>
+              <div class="card-field-val">₹${Number(card.approved_amount || 0).toFixed(2)}</div>
+            </div>
+            <div>
+              <div class="card-field-label">Reference ID</div>
+              <div class="card-field-val">${escapeHtml(card.transaction_reference || "—")}</div>
+            </div>
+            <div>
+              <div class="card-field-label">Processing Timeline</div>
+              <div class="card-field-val">${escapeHtml(card.processing_timeline || "—")}</div>
+            </div>
+          </div>
+        `;
+      } else if (card.card_type === "ticket") {
+        wrap.className = "support-card ticket-card";
+        const statusCls = badgeClassForStatus(card.status);
+        const actionsHtml = (card.actions && card.actions.length)
+          ? `<div class="card-actions">${card.actions.map(a =>
+            `<button type="button" class="card-action-btn" data-quick-prompt="${escapeHtml(a.prompt)}">${escapeHtml(a.label)}</button>`
+          ).join("")}</div>`
+          : "";
+        wrap.innerHTML = `
+          <div class="card-header">
+            <div>
+              <div class="card-title">Ticket ${escapeHtml(card.ticket_id)}</div>
+              <div class="card-subtitle">${escapeHtml(card.issue_category)}${card.order_id ? ` • Order #${escapeHtml(card.order_id)}` : ""}</div>
+            </div>
+            <span class="status-badge ${statusCls}">${escapeHtml(card.status)}</span>
+          </div>
+          <div class="card-grid">
+            <div>
+              <div class="card-field-label">Priority</div>
+              <div class="card-field-val">${escapeHtml(card.priority || "Medium")}</div>
+            </div>
+            <div>
+              <div class="card-field-label">Last Updated</div>
+              <div class="card-field-val">${escapeHtml(card.updated_at || card.created_at || "—")}</div>
+            </div>
+          </div>
+          ${actionsHtml}
+        `;
+      }
+
+      return wrap;
     }
 
     function renderMessages() {
       const container = document.getElementById("messagesContainer");
+      const conv = activeConv();
       container.innerHTML = "";
 
-      messages.forEach(m => {
+      conv.messages.forEach(m => {
         const group = document.createElement("div");
         group.className = `msg-group ${m.role}`;
 
         const avatar = document.createElement("div");
         avatar.className = "avatar";
+        avatar.setAttribute("aria-hidden", "true");
         avatar.textContent = m.role === "user" ? "👤" : "🍔";
+
+        const stack = document.createElement("div");
+        stack.className = "msg-stack";
 
         const bubble = document.createElement("div");
         bubble.className = "msg-content";
 
-        let html = formatMarkdown(m.content);
-
-        // Cancellation Confirmation Action
-        if (m.pending_confirmation) {
-          html += `
-            <div class="confirmation-box">
-              <strong style="color: #92400E; font-size: 13px;">⚠️ Confirmation Required:</strong>
-              <div style="font-size: 12.5px; color: #78350F; margin-top: 4px;">Do you wish to proceed with cancelling this order under our cancellation policy?</div>
-              <div class="confirmation-actions">
-                <button class="btn-confirm" onclick="sendQuickPrompt('Confirm Cancel')">Yes, Cancel Order</button>
-                <button class="btn-keep" onclick="sendQuickPrompt('No, keep order')">No, Keep Order</button>
+        if (m.isTyping) {
+          bubble.innerHTML = `<span>FoodieHelp is checking</span><span class="typing-dots"><span></span><span></span><span></span></span>`;
+        } else {
+          let html = formatMarkdown(m.content);
+          if (m.pending_confirmation) {
+            const isRefund = m.pending_confirmation.type === "submit_refund";
+            const confirmPrompt = isRefund ? "Confirm Refund" : "Confirm Cancel";
+            const confirmLabel = isRefund ? "Yes, Submit Demo Refund" : "Yes, Cancel Order";
+            const keepPrompt = isRefund ? "No, keep as is" : "No, keep order";
+            html += `
+              <div class="confirmation-box">
+                <strong style="color:#92400E;font-size:12.5px;">⚠️ Confirmation Required</strong>
+                <div class="confirmation-actions">
+                  <button type="button" class="btn-confirm" data-quick-prompt="${confirmPrompt}">${confirmLabel}</button>
+                  <button type="button" class="btn-keep" data-quick-prompt="${keepPrompt}">No, Keep As Is</button>
+                </div>
               </div>
-            </div>
-          `;
+            `;
+          }
+          bubble.innerHTML = html;
+
+          if (m.retryPayload) {
+            const retryBtn = document.createElement("button");
+            retryBtn.type = "button";
+            retryBtn.className = "btn-retry";
+            retryBtn.textContent = "↻ Retry";
+            retryBtn.addEventListener("click", () => {
+              if (isSending) return;
+              const payload = m.retryPayload;
+              conv.messages = conv.messages.filter(msg => msg.id !== m.id);
+              persistConversations();
+              submitMessage(payload);
+            });
+            bubble.appendChild(retryBtn);
+          }
         }
 
-        bubble.innerHTML = html;
+        stack.appendChild(bubble);
+
+        if (Array.isArray(m.cards) && m.cards.length) {
+          m.cards.forEach(c => stack.appendChild(buildCardElement(c)));
+        }
+
+        if (m.role === "assistant" && !m.isTyping && Array.isArray(m.suggested_replies) && m.suggested_replies.length) {
+          const sRow = document.createElement("div");
+          sRow.className = "suggested-row";
+          m.suggested_replies.slice(0, 3).forEach(promptText => {
+            const sb = document.createElement("button");
+            sb.type = "button";
+            sb.className = "suggested-btn";
+            sb.textContent = promptText;
+            sb.addEventListener("click", () => submitMessage(promptText));
+            sRow.appendChild(sb);
+          });
+          stack.appendChild(sRow);
+        }
+
+        if (!m.isTyping) {
+          const meta = document.createElement("div");
+          meta.className = "msg-meta";
+          const tsSpan = document.createElement("span");
+          tsSpan.textContent = m.timestamp || nowTimeLabel();
+          meta.appendChild(tsSpan);
+
+          if (m.role === "assistant" && !m.isWelcome && !m.retryPayload) {
+            const fbGroup = document.createElement("span");
+            fbGroup.className = "feedback-group";
+            ["helpful", "not_helpful"].forEach(rating => {
+              const fb = document.createElement("button");
+              fb.type = "button";
+              fb.className = `feedback-btn ${m.feedback === rating ? "selected" : ""}`;
+              fb.textContent = rating === "helpful" ? "👍" : "👎";
+              fb.setAttribute("aria-label", rating === "helpful" ? "Helpful response" : "Not helpful response");
+              fb.addEventListener("click", () => sendFeedback(m.id, rating));
+              fbGroup.appendChild(fb);
+            });
+            meta.appendChild(fbGroup);
+          }
+          stack.appendChild(meta);
+        }
+
         group.appendChild(avatar);
-        group.appendChild(bubble);
+        group.appendChild(stack);
         container.appendChild(group);
       });
 
       container.scrollTop = container.scrollHeight;
     }
 
-    async function handleSend() {
+    async function sendFeedback(messageId, rating) {
+      const conv = activeConv();
+      const target = conv.messages.find(msg => msg.id === messageId);
+      if (target) {
+        target.feedback = rating;
+        persistConversations();
+        renderMessages();
+      }
+      try {
+        await fetch("/api/feedback", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            session_id: sessionId,
+            conversation_id: activeConversationId,
+            message_id: messageId,
+            rating
+          })
+        });
+      } catch {
+        // Non-critical
+      }
+    }
+
+    async function submitMessage(textOverride) {
       const input = document.getElementById("chatInput");
-      const text = input.value.trim();
-      if (!text) return;
+      const rawText = typeof textOverride === "string" ? textOverride : input.value;
+      const text = rawText.trim();
+      if (!text || isSending) return;
 
-      input.value = "";
-      messages.push({ role: "user", content: text });
-      renderMessages();
+      if (typeof textOverride !== "string") {
+        input.value = "";
+      }
 
-      // Show typing indicator
-      const typing = { role: "assistant", content: "<em>FoodieHelp is checking...</em>" };
-      messages.push(typing);
+      isSending = true;
+      document.getElementById("sendBtn").disabled = true;
+
+      const conv = activeConv();
+      const targetConvId = activeConversationId;
+      const reqId = generateId("req");
+      activeRequestId = reqId;
+
+      if (activeController) {
+        activeController.abort();
+      }
+      activeController = new AbortController();
+      const timeoutTimer = setTimeout(() => {
+        if (activeController) activeController.abort();
+      }, 22000);
+
+      conv.messages.push({
+        id: generateId("msg"),
+        role: "user",
+        content: text,
+        timestamp: nowTimeLabel()
+      });
+      const typingId = generateId("typing");
+      conv.messages.push({ id: typingId, role: "assistant", isTyping: true });
+      conv.updatedAt = Date.now();
+      persistConversations();
       renderMessages();
 
       try {
         const res = await fetch("/api/chat", {
           method: "POST",
+          signal: activeController.signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             message: text,
-            customer_id: "CUST001",
-            pending_confirmation: pendingConfirmation
+            customer_id: CUSTOMER_ID,
+            session_id: sessionId,
+            conversation_id: targetConvId,
+            request_id: reqId,
+            pending_confirmation: conv.pendingConfirmation
           })
         });
 
+        // Stale response protection (BUG 06): drop if user switched/reset conversation or superseded
+        if (targetConvId !== activeConversationId || reqId !== activeRequestId) {
+          return;
+        }
+
+        if (!res.ok) {
+          let errMsg = "Unable to process your request right now. Please try again.";
+          try {
+            const errBody = await res.json();
+            if (errBody && errBody.message) errMsg = errBody.message;
+          } catch { }
+          throw new Error(errMsg);
+        }
+
         const data = await res.json();
-        messages.pop(); // remove typing indicator
+        if (targetConvId !== activeConversationId || reqId !== activeRequestId) {
+          return;
+        }
 
-        pendingConfirmation = data.pending_confirmation || null;
-
-        messages.push({
+        conv.messages = conv.messages.filter(m => m.id !== typingId);
+        conv.pendingConfirmation = data.pending_confirmation || null;
+        conv.messages.push({
+          id: generateId("msg"),
           role: "assistant",
-          action: data.action_taken,
           content: data.content,
-          sources: data.sources || [],
-          pending_confirmation: pendingConfirmation
+          action: data.action_taken,
+          cards: data.cards || [],
+          pending_confirmation: conv.pendingConfirmation,
+          suggested_replies: data.suggested_replies || [],
+          timestamp: nowTimeLabel()
         });
+        conv.updatedAt = Date.now();
+        persistConversations();
+        renderMessages();
 
-        renderMessages();
+        const announcer = document.getElementById("srAnnouncer");
+        if (announcer) announcer.textContent = `FoodieHelp: ${data.content}`;
       } catch (err) {
-        console.error("Chat request failed:", err);
-        messages.pop();
-        messages.push({
+        if (err && err.name === "AbortError" && targetConvId !== activeConversationId) {
+          return;
+        }
+        if (targetConvId !== activeConversationId || reqId !== activeRequestId) {
+          return;
+        }
+        conv.messages = conv.messages.filter(m => m.id !== typingId);
+        const message = (err && err.name === "AbortError")
+          ? "Request timed out — please check your connection and retry."
+          : (err && err.message ? err.message : "Temporary connection error — please try again.");
+        conv.messages.push({
+          id: generateId("msg"),
           role: "assistant",
-          content: "We encountered a temporary connection issue. Please check that the server is running and try again."
+          content: message,
+          retryPayload: text,
+          timestamp: nowTimeLabel()
         });
+        persistConversations();
         renderMessages();
+      } finally {
+        clearTimeout(timeoutTimer);
+        if (reqId === activeRequestId) {
+          isSending = false;
+          document.getElementById("sendBtn").disabled = false;
+        }
       }
     }
 
-    function sendQuickPrompt(text) {
-      document.getElementById("chatInput").value = text;
-      handleSend();
+    async function startNewConversation() {
+      const prevConvId = activeConversationId;
+      if (activeController) {
+        activeController.abort();
+        activeController = null;
+      }
+      activeRequestId = null;
+      isSending = false;
+      document.getElementById("sendBtn").disabled = false;
+
+      createNewConversationRecord();
+      renderMessages();
+
+      try {
+        await fetch("/api/conversations/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            customer_id: CUSTOMER_ID,
+            session_id: sessionId,
+            conversation_id: prevConvId
+          })
+        });
+      } catch {
+        // Safe to ignore offline reset error
+      }
     }
 
-    function resetChat() {
-      pendingConfirmation = null;
-      renderWelcome();
+    function openHistoryModal() {
+      const list = document.getElementById("historyList");
+      list.innerHTML = "";
+      const entries = Object.values(conversations).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+      if (!entries.length) {
+        list.innerHTML = `<div style="color:#6B7280;font-size:13px;">No saved conversations yet.</div>`;
+      } else {
+        entries.forEach(c => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = `history-item ${c.id === activeConversationId ? "active" : ""}`;
+          const firstUser = (c.messages || []).find(m => m.role === "user");
+          const preview = firstUser ? firstUser.content : "New Conversation";
+          const dt = new Date(c.updatedAt || Date.now()).toLocaleString();
+          btn.innerHTML = `
+            <div style="font-weight:700;font-size:13px;color:#1F2937;">${escapeHtml(preview.slice(0, 70))}</div>
+            <div style="font-size:11px;color:#6B7280;margin-top:3px;">${c.messages.length} messages • ${escapeHtml(dt)}</div>
+          `;
+          btn.addEventListener("click", () => {
+            if (activeController) {
+              activeController.abort();
+              activeController = null;
+            }
+            activeRequestId = null;
+            isSending = false;
+            document.getElementById("sendBtn").disabled = false;
+            activeConversationId = c.id;
+            persistConversations();
+            renderMessages();
+            closeHistoryModal();
+          });
+          list.appendChild(btn);
+        });
+      }
+
+      document.getElementById("historyBackdrop").classList.add("open");
     }
 
-    function formatMarkdown(text) {
-      if (!text) return "";
-      return text
-        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-        .replace(/\*(.*?)\*/g, '<em>$1</em>')
-        .replace(/`(.*?)`/g, '<code>$1</code>')
-        .replace(/\n\n/g, '<br><br>')
-        .replace(/\n/g, '<br>');
+    function closeHistoryModal() {
+      document.getElementById("historyBackdrop").classList.remove("open");
     }
+
+    async function clearAllHistory() {
+      if (activeController) {
+        activeController.abort();
+        activeController = null;
+      }
+      activeRequestId = null;
+      isSending = false;
+      document.getElementById("sendBtn").disabled = false;
+      conversations = {};
+      createNewConversationRecord();
+      renderMessages();
+      closeHistoryModal();
+
+      try {
+        await fetch("/api/conversations/clear", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ customer_id: CUSTOMER_ID, session_id: sessionId })
+        });
+      } catch { }
+    }
+
+    async function refreshHealthStatus() {
+      const ind = document.getElementById("statusIndicator");
+      const txt = document.getElementById("statusText");
+      if (!navigator.onLine) {
+        ind.classList.add("offline");
+        txt.textContent = "Offline • Check internet connection";
+        return;
+      }
+      try {
+        const res = await fetch("/health", { cache: "no-store" });
+        if (res.ok) {
+          ind.classList.remove("offline");
+          txt.textContent = "Online • Ready to assist";
+        } else {
+          ind.classList.add("offline");
+          txt.textContent = "Degraded • Service recovering";
+        }
+      } catch {
+        ind.classList.add("offline");
+        txt.textContent = "Offline • Unable to reach server";
+      }
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      renderMessages();
+      refreshHealthStatus();
+
+      document.getElementById("chatForm").addEventListener("submit", e => {
+        e.preventDefault();
+        submitMessage();
+      });
+
+      document.querySelectorAll(".topic-chip").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const prompt = btn.getAttribute("data-prompt");
+          if (prompt) submitMessage(prompt);
+        });
+      });
+
+      document.getElementById("messagesContainer").addEventListener("click", e => {
+        const target = e.target.closest("[data-quick-prompt]");
+        if (target) {
+          const p = target.getAttribute("data-quick-prompt");
+          if (p) submitMessage(p);
+        }
+      });
+
+      document.getElementById("newConvBtn").addEventListener("click", startNewConversation);
+      document.getElementById("historyBtn").addEventListener("click", openHistoryModal);
+      document.getElementById("closeHistoryBtn").addEventListener("click", closeHistoryModal);
+      document.getElementById("clearHistoryBtn").addEventListener("click", clearAllHistory);
+      document.getElementById("historyNewBtn").addEventListener("click", () => {
+        closeHistoryModal();
+        startNewConversation();
+      });
+
+      document.getElementById("historyBackdrop").addEventListener("click", e => {
+        if (e.target.id === "historyBackdrop") closeHistoryModal();
+      });
+
+      document.addEventListener("keydown", e => {
+        if (e.key === "Escape") closeHistoryModal();
+      });
+
+      window.addEventListener("online", refreshHealthStatus);
+      window.addEventListener("offline", refreshHealthStatus);
+    });
   </script>
 </body>
+
 </html>

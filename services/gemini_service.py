@@ -7,6 +7,7 @@ Handles offline states, missing API keys, and error recovery gracefully.
 from __future__ import annotations
 
 import os
+import time
 from typing import Optional, Dict, Any, List
 from google import genai
 from google.genai import types
@@ -30,10 +31,10 @@ class GeminiService:
             try:
                 self._client = genai.Client(
                     api_key=self.api_key,
-                    http_options=types.HttpOptions(timeout=20000),
+                    http_options=types.HttpOptions(timeout=8000),
                 )
             except Exception as e:
-                print(f"[GeminiService] Warning: Failed to initialize genai.Client: {e}")
+                print(f"[GeminiService] Warning: Failed to initialize genai.Client ({type(e).__name__})")
                 self._client = None
         else:
             self._client = None
@@ -49,7 +50,7 @@ class GeminiService:
         temperature: float = 0.2,
     ) -> Dict[str, Any]:
         """
-        Generate text content using the configured Gemini model.
+        Generate text content using the configured Gemini model within a bounded latency budget.
         Returns a dictionary with 'content', 'success', 'model', and 'error' (if any).
         """
         if not self.is_available():
@@ -67,30 +68,37 @@ class GeminiService:
                 "error": "API_KEY_MISSING"
             }
 
-        try:
-            config = types.GenerateContentConfig(
-                temperature=temperature,
-                system_instruction=system_instruction if system_instruction else None,
-            )
+        deadline = time.monotonic() + 11.0
+        config = types.GenerateContentConfig(
+            temperature=temperature,
+            system_instruction=system_instruction if system_instruction else None,
+        )
 
+        try:
             response = self._client.models.generate_content(
                 model=self.model,
                 contents=prompt,
                 config=config,
             )
 
-            text = response.text or ""
-            return {
-                "success": True,
-                "content": text.strip(),
-                "model": self.model,
-                "error": None
-            }
+            text = (response.text or "").strip() if response else ""
+            if text:
+                return {
+                    "success": True,
+                    "content": text,
+                    "model": self.model,
+                    "error": None
+                }
+            raise ValueError("Empty text response from Gemini model.")
 
         except Exception as e:
-            # Fallback to secondary models if primary model is unavailable or rate-limited
-            fallback_models = ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
+            err_msg = str(e)
+            is_deadline = any(k in err_msg.lower() for k in ("deadline", "timeout", "504", "timed out"))
+            # Avoid cascading 20s+ stalls that trigger reverse-proxy 502s; only quick-retry if budget allows and not already timed out
+            fallback_models = ["gemini-3.5-flash-lite"]
             for fb_model in fallback_models:
+                if (time.monotonic() + 4.0) >= deadline or is_deadline:
+                    break
                 if self._client and fb_model != self.model:
                     try:
                         response = self._client.models.generate_content(
@@ -98,11 +106,11 @@ class GeminiService:
                             contents=prompt,
                             config=config,
                         )
-                        text = response.text or ""
+                        text = (response.text or "").strip() if response else ""
                         if text:
                             return {
                                 "success": True,
-                                "content": text.strip(),
+                                "content": text,
                                 "model": fb_model,
                                 "error": None
                             }
@@ -111,9 +119,9 @@ class GeminiService:
 
             return {
                 "success": False,
-                "content": f"⚠️ **Gemini API Error**: {str(e)}",
+                "content": f"⚠️ **Gemini API Error**: {err_msg}",
                 "model": self.model,
-                "error": str(e)
+                "error": err_msg
             }
 
 

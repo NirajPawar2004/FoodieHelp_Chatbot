@@ -61,6 +61,11 @@ class Settings:
     GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
     GEMINI_TEMPERATURE: float = 0.2
 
+    # Session, Cache & Rate Limit Settings
+    SESSION_TTL_MINUTES: int = int(os.getenv("SESSION_TTL_MINUTES", "60"))
+    RAG_CACHE_TTL_SECONDS: int = int(os.getenv("RAG_CACHE_TTL_SECONDS", "120"))
+    RATE_LIMIT_PER_MINUTE: int = int(os.getenv("RATE_LIMIT_PER_MINUTE", "60"))
+
     @classmethod
     def reload_env(cls) -> None:
         """Reload configuration from disk (.env)."""

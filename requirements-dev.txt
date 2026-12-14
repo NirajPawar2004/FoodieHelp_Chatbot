@@ -1,0 +1,3 @@
+# FoodieHelp AI - Development & QA Browser Testing Dependencies
+-r requirements-full.txt
+playwright>=1.45.0

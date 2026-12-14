@@ -14,12 +14,12 @@ __pycache__/
 
 # Application databases & vector stores
 data/foodiehelp.db
+data/foodiehelp.db*
 data/chroma_db/
 *.db
+*.db-wal
+*.db-shm
 *.sqlite3
-
-# Embarko local deployment state
-.embarko-base
 
 # Logs & temp files
 *.log

@@ -56,7 +56,7 @@ def test_api_order_lookup_not_found(client):
     assert response.status_code == 200
     data = response.json()
     assert data["found"] is False
-    assert "not found" in data["message"].lower()
+    assert "not found" in data["message"].lower() or "couldn't find" in data["message"].lower()
 
 
 def test_api_chat_human_escalation(client):

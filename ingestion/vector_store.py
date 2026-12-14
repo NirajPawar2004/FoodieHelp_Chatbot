@@ -57,6 +57,7 @@ class VectorStore:
         self.collection_name = collection_name or settings.CHROMA_COLLECTION_NAME
         self.model_name = model_name or settings.EMBEDDING_MODEL_NAME
         self._cached_index: Optional[List[Dict[str, Any]]] = None
+        self._query_embed_cache: Dict[str, List[float]] = {}
         self._genai_client: Optional[genai.Client] = None
 
         self.embedder = None
@@ -116,16 +117,22 @@ class VectorStore:
         if not chunks:
             return []
 
-        # Attempt semantic search using Gemini embeddings
+        # Attempt semantic search using cached Gemini embeddings (short 4s timeout to prevent reverse-proxy 502s)
         if settings.is_gemini_configured():
             try:
-                if self._genai_client is None:
-                    self._genai_client = genai.Client(
-                        api_key=settings.GEMINI_API_KEY,
-                        http_options=types.HttpOptions(timeout=15000),
-                    )
-                res = self._genai_client.models.embed_content(model="gemini-embedding-001", contents=query)
-                q_emb = res.embeddings[0].values
+                norm_q_key = query.strip().lower()
+                q_emb = self._query_embed_cache.get(norm_q_key)
+                if q_emb is None:
+                    if self._genai_client is None:
+                        self._genai_client = genai.Client(
+                            api_key=settings.GEMINI_API_KEY,
+                            http_options=types.HttpOptions(timeout=4000),
+                        )
+                    res = self._genai_client.models.embed_content(model="gemini-embedding-001", contents=query)
+                    q_emb = res.embeddings[0].values
+                    if len(self._query_embed_cache) >= 256:
+                        self._query_embed_cache.pop(next(iter(self._query_embed_cache)))
+                    self._query_embed_cache[norm_q_key] = q_emb
                 norm_q = math.sqrt(sum(x * x for x in q_emb))
 
                 # Calibrate threshold for gemini-embedding-001 cosine similarity space
@@ -152,8 +159,10 @@ class VectorStore:
             except Exception as e:
                 print(f"[VectorStore] Gemini embedding search fallback: {e}")
 
-        # Offline / Lexical Token Overlap fallback
-        q_words = set(re.findall(r"\w+", query.lower()))
+        # Offline / Lexical Token Overlap fallback (normalize multilingual Hindi/Hinglish anchors cleanly)
+        from services.language_service import language_service
+        normalized_query = language_service.normalize_for_nlu(query)
+        q_words = set(re.findall(r"[a-z0-9]+", normalized_query)) | set(re.findall(r"\w+", query.lower()))
         scores = []
         for item in chunks:
             text = item.get("text", "")
