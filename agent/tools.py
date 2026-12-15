@@ -142,15 +142,16 @@ def tool_check_refund_eligibility(
         hours_since_delivery=hours_since_delivery,
         is_dietary_violation=is_dietary_violation,
     )
-    rag_res = rag_pipeline.answer_question(
-        question=f"What is the refund policy for {issue_type}?",
+    # Retrieve policy chunks directly without triggering an extra Gemini LLM call (~2-4s latency savings)
+    retrieved = rag_pipeline.retriever.retrieve(
+        query=f"What is the refund policy for {issue_type}?",
         category_hint=issue_type,
     )
     return {
         "success": True,
         "evaluation": result.to_dict(),
-        "policy_context": rag_res.get("context_used", ""),
-        "policy_sources": rag_res.get("sources", []),
+        "policy_context": rag_pipeline.retriever.format_context(retrieved),
+        "policy_sources": [c.get("metadata", {}) for c in retrieved],
     }
 
 

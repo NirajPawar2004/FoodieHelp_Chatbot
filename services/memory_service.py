@@ -139,24 +139,33 @@ class ConversationMemoryService:
         m_day = re.search(r"(\d+(?:\.\d+)?)\s*(?:days?|din|दिन)\b", normalized, re.IGNORECASE)
         if m_day:
             return float(m_day.group(1)) * 24.0
+        if re.search(r"\b(?:yesterday|last\s+night|kal)\b|कल", normalized, re.IGNORECASE):
+            return 24.0
+        if re.search(r"\b(?:today|just\s+now|aaj)\b|आज", normalized, re.IGNORECASE):
+            return 1.0
         return None
 
     @staticmethod
     def is_time_followup(text: str) -> bool:
-        """Detect follow-up threshold questions such as 'What if it has only been 2 hours?'."""
+        """Detect follow-up threshold or elapsed-time statements such as 'What if it has only been 2 hours?' or 'It happened yesterday.'."""
         lower = (text or "").lower()
         has_time = ConversationMemoryService.extract_elapsed_hours(lower) is not None
-        followup_markers = ["what if", "only been", "just been", "after", "within", "ago", "agar", "sirf", "अगर", "सिर्फ"]
+        followup_markers = [
+            "what if", "only been", "just been", "after", "within", "ago",
+            "happened", "delivered", "arrived", "yesterday", "last night", "today",
+            "agar", "sirf", "kal", "अगर", "सिर्फ", "कल",
+        ]
         return has_time and (any(m in lower for m in followup_markers) or len(lower.split()) <= 12)
 
     @staticmethod
     def has_pronoun_or_followup_ref(text: str) -> bool:
-        """Detect pronoun or ordinal back-references ('it', 'this order', 'second one', 'that ticket', 'what about...')."""
+        """Detect pronoun or ordinal back-references ('it', 'that', 'this order', 'second one', 'that ticket', 'money back for that')."""
         lower = (text or "").lower()
         patterns = [
             r"\b(it|this order|that order|that one|this one|my order|same order|this ticket|that ticket)\b",
-            r"\b(second one|first one|third one|previous order|last order|earlier order|previous one)\b",
-            r"\b(why was it|when will it|will it still|can i cancel it|what about (my|the) refund|what should i do now)\b",
+            r"\b(for that|for this|about that|about it|get money back for that)\b",
+            r"\b(second one|first one|third one|previous order|last order|earlier order|previous one|second order)\b",
+            r"\b(why was it|when will it|will it still|can i cancel it|what about (my|the) (refund|second|first|previous)|what should i do now|it happened)\b",
             r"\b(ye order|wo order|iska|uska|kab aayega|kyu cancel)\b",
         ]
         return any(re.search(p, lower) for p in patterns)

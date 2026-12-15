@@ -177,6 +177,19 @@ class RAGPipeline:
                 # Policy Q&A never executes DB mutations, so ensure LLM didn't fabricate action claims
                 consistency = validate_response_consistency(candidate, verified_order=None, verified_actions=set(), lang=lang)
                 answer_text = consistency["sanitized_text"] if not consistency["valid"] else candidate
+                # Enforce customer language preference if the LLM drifted to plain English
+                lang_ok = True
+                if lang == "hi" and not any("\u0900" <= ch <= "\u097f" for ch in answer_text):
+                    lang_ok = False
+                elif lang == "hinglish" and language_service.detect_language(answer_text) == "en":
+                    lang_ok = False
+                if not lang_ok:
+                    answer_text = self._synthesize_natural_offline_answer(
+                        question=retrieval_q,
+                        chunks=chunks,
+                        category_hint=category_hint,
+                        lang=lang,
+                    )
                 return {
                     "answer": Guardrails.enforce_one_line(answer_text),
                     "sources": sources,
@@ -187,15 +200,17 @@ class RAGPipeline:
                     "offline_fallback": False,
                     "fallback_reason": "none",
                 }
-            err_low = str(llm_result.get("error", "error")).lower()
-            if "429" in err_low or "quota" in err_low or "exhausted" in err_low:
-                fallback_reason = "llm_rate_limited_429"
-            elif "timeout" in err_low or "deadline" in err_low or "504" in err_low:
-                fallback_reason = "llm_timeout"
-            else:
-                fallback_reason = "llm_error_offline_synthesis"
+            fallback_reason = llm_result.get("error_category") or "ai_error"
+            if fallback_reason == "ai_error":
+                err_low = str(llm_result.get("error", "error")).lower()
+                if "429" in err_low or "quota" in err_low or "exhausted" in err_low:
+                    fallback_reason = "ai_quota_exceeded_429"
+                elif "timeout" in err_low or "deadline" in err_low or "504" in err_low:
+                    fallback_reason = "ai_timeout"
+                elif "401" in err_low or "403" in err_low or "invalid" in err_low:
+                    fallback_reason = "ai_auth_error"
         else:
-            fallback_reason = "llm_not_configured"
+            fallback_reason = "ai_not_configured"
 
         natural_summary = self._synthesize_natural_offline_answer(
             question=retrieval_q,

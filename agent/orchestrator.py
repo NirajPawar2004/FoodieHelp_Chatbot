@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sqlite3
 import uuid
 from typing import Dict, Any, Optional, List
 from dataclasses import dataclass, field
@@ -38,6 +39,7 @@ from database.models import ConversationMemory, Order
 from services.gemini_service import gemini_service
 from services.language_service import language_service
 from services.memory_service import memory_service
+from services.semantic_nlu import semantic_nlu, SemanticFrame
 from services.order_service import ORDER_NOT_IN_ACCOUNT_MSG
 from services.order_state_service import (
     build_order_view,
@@ -91,18 +93,55 @@ class AgentOrchestrator:
         s_id = session_id or (session_state or {}).get("session_id") or f"session-{customer_id}"
         c_id = conversation_id or (session_state or {}).get("conversation_id") or f"conv-{customer_id}"
 
-        # Load structured server-side session memory (isolated per session + conversation + customer)
-        memory: ConversationMemory = memory_service.load_or_create(s_id, c_id, customer_id)
-        lang = detected_lang if (detected_lang != "en" or not memory.language_preference) else memory.language_preference
-        # If explicit English greeting/question with clear English markers, use English
-        if detected_lang == "en" and len(clean_msg.split()) >= 3 and not memory_service.is_time_followup(clean_msg):
-            lang = "en"
-        memory.language_preference = lang
+        try:
+            # Load structured server-side session memory (isolated per session + conversation + customer)
+            memory: ConversationMemory = memory_service.load_or_create(s_id, c_id, customer_id)
+            lang = detected_lang if (detected_lang != "en" or not memory.language_preference) else memory.language_preference
+            # If explicit English greeting/question with clear English markers, use English
+            if detected_lang == "en" and len(clean_msg.split()) >= 3 and not memory_service.is_time_followup(clean_msg):
+                lang = "en"
+            memory.language_preference = lang
 
-        # Sync client-supplied pending_confirmation if session memory has none
-        if not memory.pending_confirmation and session_state and session_state.get("pending_confirmation"):
-            memory.pending_confirmation = session_state.get("pending_confirmation")
+            # Sync client-supplied pending_confirmation if session memory has none
+            if not memory.pending_confirmation and session_state and session_state.get("pending_confirmation"):
+                memory.pending_confirmation = session_state.get("pending_confirmation")
 
+            return self._run_pipeline(
+                clean_msg=clean_msg,
+                customer_id=customer_id,
+                memory=memory,
+                lang=lang,
+            )
+        except sqlite3.Error:
+            err_msg = language_service.localize_template(
+                "Our order database is temporarily unreachable right now — I can still explain general delivery, refund, or food safety policies, or you can retry in a moment.",
+                "हमारा ऑर्डर डेटाबेस अभी अस्थायी रूप से अनुपलब्ध है — आप सामान्य नीति के बारे में पूछ सकते हैं या कुछ क्षण बाद पुनः प्रयास करें।",
+                "Hamara order database abhi temporarily unreachable hai — aap general policies pooch sakte hain ya thodi der baad retry karein.",
+                detected_lang,
+            )
+            return AgentResponse(
+                content=self.guardrails.enforce_one_line(err_msg),
+                action_taken="Database Unavailable Fallback",
+                tool_data={
+                    "intent": "System Error",
+                    "semantic_intent": "DATABASE_UNAVAILABLE",
+                    "matched_article_ids": [],
+                    "retrieval_scores": [],
+                    "fallback_reason": "database_failure",
+                },
+                sources=[],
+                intent="System Error",
+                language=detected_lang,
+                suggested_replies=["What is your refund policy?", "What is your delivery policy?"],
+            )
+
+    def _run_pipeline(
+        self,
+        clean_msg: str,
+        customer_id: str,
+        memory: ConversationMemory,
+        lang: str,
+    ) -> AgentResponse:
         # Step 1: Empty input validation
         if not clean_msg:
             return AgentResponse(
@@ -129,18 +168,56 @@ class AgentOrchestrator:
                 suggested_replies=["Track my order", "Refund policy"],
             )
 
-        norm_msg = language_service.normalize_for_nlu(clean_msg)
-
-        # Step 3: Entity Extraction (strict Order ID & Ticket ID normalization + validation)
+        # Step 3: Semantic NLU + Entity Extraction (compositional food frames + context rewriting)
+        frame: SemanticFrame = semantic_nlu.analyze(clean_msg, lang, memory=memory)
+        norm_msg = frame.normalized_text
         order_entities = self.guardrails.extract_order_entities(clean_msg)
         ticket_entities = self.guardrails.extract_ticket_entities(clean_msg)
         valid_order_ids: List[str] = order_entities["valid_ids"]
         invalid_order_tokens: List[str] = order_entities["invalid_tokens"]
         valid_ticket_ids: List[str] = ticket_entities["valid_ids"]
         invalid_ticket_tokens: List[str] = ticket_entities["invalid_tokens"]
-        elapsed_hours = memory_service.extract_elapsed_hours(norm_msg)
-        explicit_category = self._detect_complaint_category(norm_msg)
-        extracted_item = self._extract_affected_item(clean_msg)
+        elapsed_hours = memory_service.extract_elapsed_hours(f"{clean_msg} {norm_msg}")
+        explicit_category = frame.category
+        extracted_item = frame.extracted_item or self._extract_affected_item(clean_msg)
+        search_q = frame.rewritten_query or norm_msg
+
+        # Handle explicit customer corrections cleanly ("Actually it was wrong item", "Sorry I meant ORD1021")
+        if frame.is_correction:
+            if valid_order_ids:
+                memory.selected_order_id = valid_order_ids[0]
+            if explicit_category and explicit_category != "general_refund":
+                memory.complaint_category = explicit_category
+            if extracted_item:
+                memory.affected_food_item = extracted_item
+
+        # Preserve specific active complaint ONLY across contextual/food follow-ups (never leak onto unrelated non-food topic switches)
+        effective_category = explicit_category
+        is_followup_or_food = (
+            frame.in_scope_food
+            or bool(explicit_category)
+            or bool(valid_order_ids)
+            or bool(valid_ticket_ids)
+            or memory_service.has_pronoun_or_followup_ref(f"{clean_msg} {norm_msg}")
+            or memory_service.is_time_followup(f"{clean_msg} {norm_msg}")
+        )
+        if (
+            explicit_category == "general_refund"
+            and memory.complaint_category
+            and memory.complaint_category not in {"general_refund", "cancellation"}
+            and memory_service.has_pronoun_or_followup_ref(f"{clean_msg} {norm_msg}")
+        ):
+            effective_category = memory.complaint_category
+        elif not is_followup_or_food:
+            search_q = norm_msg
+
+        def _attach_semantic(r: AgentResponse) -> AgentResponse:
+            if r.tool_data is None:
+                r.tool_data = {}
+            if isinstance(r.tool_data, dict):
+                if "semantic_intent" not in r.tool_data:
+                    r.tool_data["semantic_intent"] = frame.semantic_intent
+            return r
 
         verified_actions: set = set()
         verified_order: Optional[Order] = None
@@ -187,9 +264,9 @@ class AgentOrchestrator:
         resolved_order_id: Optional[str] = valid_order_ids[0] if valid_order_ids else None
         resolved_ticket_id: Optional[str] = valid_ticket_ids[0] if valid_ticket_ids else None
 
-        # Ordinal resolution from customer's recent list ("second one", "first one", "previous order")
+        # Ordinal resolution from customer's recent list ("second one", "first one", "previous order", "second order")
         if not resolved_order_id:
-            ordinal_oid = self._resolve_ordinal_order(norm_msg, memory)
+            ordinal_oid = self._resolve_ordinal_order(norm_msg, memory, customer_id=customer_id)
             if ordinal_oid:
                 resolved_order_id = ordinal_oid
 
@@ -225,8 +302,8 @@ class AgentOrchestrator:
                 resp = self._handle_ticket_status(resolved_ticket_id, customer_id, memory, lang)
             return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
 
-        # Step 9: Time-Threshold Follow-Up ("What if it has only been 2 hours?" — BUG 02 Fix!)
-        if memory_service.is_time_followup(norm_msg) and elapsed_hours is not None and not explicit_category and memory.complaint_category:
+        # Step 9: Time-Threshold Follow-Up ("What if it has only been 2 hours?", "It happened yesterday." — BUG 02 & Multi-Turn!)
+        if memory_service.is_time_followup(clean_msg if elapsed_hours is not None else norm_msg) and elapsed_hours is not None and not explicit_category and memory.complaint_category:
             resp = self._handle_time_followup(
                 clean_msg=clean_msg,
                 elapsed_hours=elapsed_hours,
@@ -238,7 +315,7 @@ class AgentOrchestrator:
             )
             target_oid = resolved_order_id or memory.selected_order_id
             v_ord = get_order_for_customer(target_oid, customer_id) if target_oid else None
-            return self._finalize_response(resp, memory, clean_msg, v_ord, verified_actions, lang)
+            return self._finalize_response(_attach_semantic(resp), memory, clean_msg, v_ord, verified_actions, lang)
 
         # Step 10: Ticket Listing / Tracking without explicit Ticket ID
         if self._is_ticket_listing_intent(norm_msg):
@@ -300,42 +377,82 @@ class AgentOrchestrator:
 
         # Step 14: Policy Inquiry vs Complaint/Action Routing (without explicit Order ID)
         norm_tokens = set(norm_msg.replace("?", " ").replace("!", " ").replace(".", " ").replace(",", " ").split())
-        is_fee_policy_q = any(
+        is_fee_policy_q = frame.is_cancellation_fee_policy or any(
             w in norm_msg
             for w in ["how much", "will it cost", "cost if", "cancellation charge", "cancellation charges", "cancellation fee", "cancellation policy", "charges apply"]
         )
         is_pure_policy_q = self._is_policy_question(clean_msg, norm_msg) or is_fee_policy_q
 
-        # Restaurant / platform cancellation or preparation/platform-fee policy inquiries -> canonical RAG guidance (never action)
-        if explicit_category in {"restaurant_cancellation", "preparation_instructions", "platform_fee", "food_safety"}:
-            resp = self._handle_policy_inquiry(clean_msg, norm_msg, explicit_category, memory, lang)
+        # Unsupported live customer operations (e.g. direct courier GPS control, bank wire transfer, post-dispatch address change)
+        if self._is_unsupported_live_request(clean_msg.lower(), norm_msg):
+            unsup_msg = language_service.localize_template(
+                "I can't directly reassign delivery partners, edit post-dispatch addresses, or execute direct bank transfers — please share your Order ID to create a priority support ticket or speak with a human agent.",
+                "मैं सीधे डिलीवरी पार्टनर बदलने, डिस्पैच के बाद पता बदलने या बैंक ट्रांसफर करने में असमर्थ हूँ — प्राथमिकता टिकट या एजेंट सहायता के लिए कृपया अपना Order ID दें।",
+                "Main directly delivery partner change, dispatch ke baad address edit ya manual bank transfer nahi kar sakta — support ticket ya human help ke liye Order ID batayein.",
+                lang,
+            )
+            resp = AgentResponse(
+                content=unsup_msg,
+                action_taken="Unsupported Request Guidance",
+                tool_data={
+                    "intent": "General FAQ",
+                    "semantic_intent": "UNSUPPORTED_REQUEST",
+                    "matched_article_ids": ["HELP01"],
+                    "retrieval_scores": [],
+                    "fallback_reason": "unsupported_customer_request",
+                },
+                sources=[],
+                intent="General FAQ",
+                language=lang,
+                suggested_replies=["Speak to a human", "View my recent orders"],
+            )
             return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
+
+        # Follow-up refund question preserving specific earlier defect ("Can I get money back for that?" after missing fries)
+        if (
+            explicit_category == "general_refund"
+            and effective_category == memory.complaint_category
+            and effective_category
+            and memory_service.has_pronoun_or_followup_ref(f"{clean_msg} {norm_msg}")
+        ):
+            resp = self._handle_policy_inquiry(clean_msg, search_q, effective_category, memory, lang)
+            return self._finalize_response(_attach_semantic(resp), memory, clean_msg, None, verified_actions, lang)
+
+        # Restaurant / platform cancellation, preparation instructions, platform fee, or safety/tampering inquiries -> canonical RAG
+        if effective_category in {"restaurant_cancellation", "preparation_instructions", "platform_fee", "food_safety"}:
+            resp = self._handle_policy_inquiry(clean_msg, search_q, effective_category, memory, lang)
+            return self._finalize_response(_attach_semantic(resp), memory, clean_msg, None, verified_actions, lang)
+
+        # Active stalled delivery ("delivery guy hasn't moved for 20 minutes") -> Order tracking + active order check
+        if frame.is_rider_live_delay:
+            resp = self._handle_order_status_request(clean_msg, customer_id, None, memory, lang)
+            return self._finalize_response(_attach_semantic(resp), memory, clean_msg, None, verified_actions, lang)
 
         # Late delivery coupon / compensation policy ("Will I definitely get a coupon for being late?") -> DEL02
-        if explicit_category == "late_delivery" and any(w in norm_msg for w in ["coupon", "compensation", "policy", "definitely", "eligible", "delay coupon"]):
-            resp = self._handle_policy_inquiry(clean_msg, norm_msg, "late_delivery", memory, lang)
-            return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
+        if effective_category == "late_delivery" and any(w in norm_msg for w in ["coupon", "compensation", "policy", "definitely", "eligible", "delay coupon"]):
+            resp = self._handle_policy_inquiry(clean_msg, search_q, "late_delivery", memory, lang)
+            return self._finalize_response(_attach_semantic(resp), memory, clean_msg, None, verified_actions, lang)
 
         # Delivery policy ("What is your delivery policy?", "How long does standard delivery take?") -> DEL01
-        if explicit_category == "delivery_policy" and not self._is_order_tracking_intent(norm_msg):
-            resp = self._handle_policy_inquiry(clean_msg, norm_msg, "delivery_policy", memory, lang)
-            return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
+        if effective_category == "delivery_policy" and not self._is_order_tracking_intent(norm_msg):
+            resp = self._handle_policy_inquiry(clean_msg, search_q, "delivery_policy", memory, lang)
+            return self._finalize_response(_attach_semantic(resp), memory, clean_msg, None, verified_actions, lang)
 
-        if is_pure_policy_q and explicit_category not in {"dietary_violation"} and not (
+        if is_pure_policy_q and effective_category not in {"dietary_violation"} and not (
             (norm_tokens & {"cancel", "radd"} or any(w in norm_msg for w in ["cancel my order", "want to cancel"]))
             and not is_fee_policy_q
         ):
-            if self._is_order_tracking_intent(norm_msg) and explicit_category not in {"missing_item", "wrong_item", "food_safety", "damaged_food", "food_quality"}:
+            if self._is_order_tracking_intent(norm_msg) and effective_category not in {"missing_item", "wrong_item", "food_safety", "damaged_food", "food_quality"}:
                 resp = self._handle_order_status_request(clean_msg, customer_id, None, memory, lang)
-                return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
+                return self._finalize_response(_attach_semantic(resp), memory, clean_msg, None, verified_actions, lang)
 
-            resp = self._handle_policy_inquiry(clean_msg, norm_msg, explicit_category, memory, lang)
-            return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
+            resp = self._handle_policy_inquiry(clean_msg, search_q, effective_category, memory, lang)
+            return self._finalize_response(_attach_semantic(resp), memory, clean_msg, None, verified_actions, lang)
 
-        # Refund Status ("Refund Status" quick action / "Mera refund kab milega?")
+        # Refund Status ("Refund Status" quick action / "Mera refund kab milega?" / "Kal order kiya tha lekin paise wapas nahi aaye")
         if self._is_refund_status_intent(norm_msg):
             resp = self._handle_refund_status_overview(customer_id, memory, lang)
-            return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
+            return self._finalize_response(_attach_semantic(resp), memory, clean_msg, None, verified_actions, lang)
 
         # Handle unresolved contextual follow-ups cleanly without guessing an order ID
         if "why was" in norm_msg and ("cancel" in norm_msg or "cancelled" in norm_msg):
@@ -353,35 +470,35 @@ class AgentOrchestrator:
                 language=lang,
                 suggested_replies=["View my recent orders", "Refund policy"],
             )
-            return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
+            return self._finalize_response(_attach_semantic(resp), memory, clean_msg, None, verified_actions, lang)
 
         # Cancellation action without explicit Order ID (exclude fee/policy questions and restaurant-caused cancellations)
         if not is_fee_policy_q and (
             norm_tokens & {"cancel", "cancellation", "radd"} or any(w in norm_msg for w in ["cancel order", "cancel my order", "want to cancel"])
         ) and "cancelled" not in norm_tokens:
             resp = self._handle_cancellation_request(clean_msg, norm_msg, customer_id, None, memory, lang)
-            return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
+            return self._finalize_response(_attach_semantic(resp), memory, clean_msg, None, verified_actions, lang)
 
-        # Refund / Defect Complaint without explicit Order ID -> Grounded guidance + Order ID request
-        if explicit_category in {"missing_item", "wrong_item", "dietary_violation", "damaged_food", "food_quality", "duplicate_payment"} or any(
+        # Refund / Defect / Missing / Dietary / Quality / Duplicate Payment without explicit Order ID -> Grounded guidance + Order ID request
+        if effective_category in {"missing_item", "wrong_item", "dietary_violation", "damaged_food", "food_quality", "duplicate_payment"} or any(
             w in norm_msg for w in ["refund", "money back", "missing", "wrong item", "wrong food", "non-veg", "dietary violation", "duplicate payment", "food quality", "stale", "spoiled", "damaged"]
         ):
-            cat = explicit_category or "general_refund"
+            cat = effective_category or "general_refund"
             resp = self._handle_refund_request(
-                clean_msg, norm_msg, customer_id, None,
+                clean_msg, search_q, customer_id, None,
                 cat, extracted_item, elapsed_hours, memory, lang,
             )
-            return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
+            return self._finalize_response(_attach_semantic(resp), memory, clean_msg, None, verified_actions, lang)
 
         # Order Tracking / Recent Orders / Late Delivery without explicit Order ID
-        if self._is_order_tracking_intent(norm_msg) or explicit_category == "late_delivery":
+        if self._is_order_tracking_intent(norm_msg) or effective_category == "late_delivery":
             resp = self._handle_order_status_request(clean_msg, customer_id, None, memory, lang)
-            return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
+            return self._finalize_response(_attach_semantic(resp), memory, clean_msg, None, verified_actions, lang)
 
         # General Complaint / Ticket Logging
         if any(w in norm_msg for w in ["complaint", "raise ticket", "create ticket", "lodge a complaint", "bad service", "terrible"]):
             resp = self._handle_complaint_request(clean_msg, customer_id, memory.selected_order_id, memory, lang, verified_actions)
-            return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
+            return self._finalize_response(_attach_semantic(resp), memory, clean_msg, None, verified_actions, lang)
 
         # Contextual follow-up fallback ("what should I do now?")
         if memory_service.has_pronoun_or_followup_ref(norm_msg) and (memory.selected_order_id or memory.selected_ticket_id or memory.complaint_category):
@@ -389,49 +506,52 @@ class AgentOrchestrator:
                 ord_obj = get_order_for_customer(memory.selected_order_id, customer_id)
                 if ord_obj:
                     resp = self._handle_order_details_or_next_steps(ord_obj, norm_msg, memory, lang)
-                    return self._finalize_response(resp, memory, clean_msg, ord_obj, verified_actions, lang)
+                    return self._finalize_response(_attach_semantic(resp), memory, clean_msg, ord_obj, verified_actions, lang)
             if memory.selected_ticket_id:
                 resp = self._handle_ticket_status(memory.selected_ticket_id, customer_id, memory, lang)
-                return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
+                return self._finalize_response(_attach_semantic(resp), memory, clean_msg, None, verified_actions, lang)
 
-        # Check retrieval BEFORE rejecting policy or general queries (avoid mislabeling in-scope queries!)
-        rag_attempt = tool_search_policies(clean_msg, lang=lang, category_hint=explicit_category, search_query=norm_msg)
-        if rag_attempt.get("grounded", False) and (rag_attempt.get("matched_articles") or self._is_in_scope_food_query(norm_msg, explicit_category)):
+        # Check Hybrid Retrieval BEFORE rejecting policy or general queries (avoid mislabeling in-scope queries!)
+        rag_attempt = tool_search_policies(clean_msg, lang=lang, category_hint=effective_category, search_query=search_q)
+        if rag_attempt.get("grounded", False) and (rag_attempt.get("matched_articles") or frame.in_scope_food):
             matched_arts = rag_attempt.get("matched_articles", [])
+            resolved_it = self._intent_from_article_or_category(matched_arts, effective_category, norm_msg)
             resp = AgentResponse(
                 content=rag_attempt["answer"],
                 action_taken="Support Inquiry",
                 tool_used="tool_search_policies",
-                tool_data=self._safe_rag_trace(rag_attempt, "General FAQ"),
+                tool_data={**self._safe_rag_trace(rag_attempt, resolved_it), "semantic_intent": frame.semantic_intent},
                 sources=[],
-                intent=self._intent_from_article_or_category(matched_arts, explicit_category, norm_msg),
+                intent=resolved_it,
                 language=lang,
                 suggested_replies=["Track my order", "What is your refund policy?", "Speak to a human"],
             )
             return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
 
-        # If in-scope food/delivery/refund query had empty retrieval or failed LLM -> offer review, NEVER mark unrelated!
-        if self._is_in_scope_food_query(norm_msg, explicit_category):
+        # Uncertain / Ambiguous in-scope food query with no strong policy hit -> ask clarifying question + offer review
+        if frame.in_scope_food or self._is_in_scope_food_query(norm_msg, effective_category):
             review_msg = language_service.localize_template(
-                "I'd be glad to have our FoodieHelp support team review that for you — please share your Order ID and brief details, or ask to speak with a human agent.",
-                "मैं इस विषय की FoodieHelp सपोर्ट समीक्षा करवाने में मदद कर सकता हूँ — कृपया अपना Order ID और संक्षिप्त विवरण साझा करें।",
-                "Main is issue ki FoodieHelp support review ke liye help kar sakta hoon — kripya apna Order ID aur short details share karein.",
+                "Could you clarify whether your food question is about a missing or wrong item, broken packaging seal, delivery delay, or refund, and share your Order ID so support can assist or review?",
+                "कृपया स्पष्ट करें कि आपका प्रश्न गायब/गलत आइटम, पैकेजिंग सील, डिलीवरी देरी या रिफंड से जुड़ा है, और सहायता के लिए Order ID साझा करें।",
+                "Kripya batayein ki aapka sawal missing/wrong item, broken seal, delivery delay ya refund se juda hai, aur review ke liye apna Order ID share karein.",
                 lang,
             )
             resp = AgentResponse(
                 content=review_msg,
-                action_taken="Support Review Offered",
+                action_taken="Clarification Requested",
                 tool_used="tool_search_policies",
                 tool_data={
+                    "intent": "General FAQ",
+                    "semantic_intent": frame.semantic_intent,
                     "matched_article_ids": [],
                     "retrieval_scores": [],
-                    "fallback_reason": "empty_retrieval_in_scope_review",
+                    "fallback_reason": "no_relevant_policy_found",
                 },
                 sources=[],
                 intent="General FAQ",
-                workflow_step="review_offered",
+                workflow_step="clarification_requested",
                 language=lang,
-                suggested_replies=["Track my order", "Speak to a human", "What is your refund policy?"],
+                suggested_replies=["Missing item", "Broken seal / safety", "Track my order", "Speak to a human"],
             )
             return self._finalize_response(resp, memory, clean_msg, None, verified_actions, lang)
 
@@ -555,17 +675,20 @@ class AgentOrchestrator:
         return has_q or any(kw in norm_msg for kw in policy_markers)
 
     @staticmethod
+    def _is_unsupported_live_request(raw_low: str, norm_msg: str) -> bool:
+        unsupported_patterns = [
+            "change delivery address", "change my address", "edit address", "update address",
+            "change phone number", "reassign rider", "change driver", "assign delivery partner",
+            "call the restaurant", "transfer money directly", "add another item to placed order",
+        ]
+        return any(p in raw_low or p in norm_msg for p in unsupported_patterns)
+
+    @staticmethod
     def _is_in_scope_food_query(norm_msg: str, explicit_category: Optional[str]) -> bool:
         if explicit_category:
             return True
-        food_signals = [
-            "food", "order", "delivery", "refund", "cancel", "restaurant", "meal", "dish",
-            "item", "missing", "wrong", "seal", "tamper", "packaging", "hygiene", "spicy",
-            "onion", "veg", "non-veg", "coupon", "late", "delay", "fee", "charge",
-            "ticket", "complaint", "support", "payment", "upi", "wallet", "rider",
-            "menu", "kitchen", "cooking", "spill", "stale", "cold", "foodiehelp",
-        ]
-        return any(tok in norm_msg for tok in food_signals)
+        from services.semantic_nlu import semantic_nlu
+        return semantic_nlu.analyze(norm_msg, "en").in_scope_food
 
     @staticmethod
     def _safe_rag_trace(rag_res: Dict[str, Any], resolved_intent: str) -> Dict[str, Any]:
@@ -638,10 +761,22 @@ class AgentOrchestrator:
         return any(w in norm_msg for w in ["track", "status of", "policy", "refund policy", "hi", "hello", "speak to human", "ticket"])
 
     @staticmethod
-    def _resolve_ordinal_order(norm_msg: str, memory: ConversationMemory) -> Optional[str]:
+    def _resolve_ordinal_order(
+        norm_msg: str,
+        memory: ConversationMemory,
+        customer_id: Optional[str] = None,
+    ) -> Optional[str]:
         recent_ids: List[str] = []
         if isinstance(memory.last_db_result, dict):
             recent_ids = memory.last_db_result.get("recent_order_ids") or []
+        if not recent_ids and customer_id and any(
+            w in norm_msg
+            for w in ["first one", "1st one", "first order", "second one", "2nd one", "second order", "third one", "3rd one", "third order", "previous order", "last order", "earlier order"]
+        ):
+            orders = tool_get_customer_orders(customer_id).get("orders", [])
+            recent_ids = [o["order_id"] for o in orders[:5]]
+            if recent_ids:
+                memory.last_db_result = {"recent_order_ids": recent_ids}
         if not recent_ids:
             return None
         if any(w in norm_msg for w in ["first one", "1st one", "first order"]):
@@ -1035,8 +1170,12 @@ class AgentOrchestrator:
                 memory.last_db_result = {"recent_order_ids": recent_ids}
 
             rag_res = tool_search_policies(clean_msg, lang=lang, category_hint=category, search_query=norm_msg)
-            if rag_res.get("grounded") and category in {"missing_item", "dietary_violation", "wrong_item", "damaged_food", "food_quality"}:
+            # Grounded guidance for defect / duplicate payment queries before Order ID selection
+            if rag_res.get("grounded") and category in {"missing_item", "dietary_violation", "wrong_item", "damaged_food", "food_quality", "duplicate_payment"}:
                 msg = rag_res["answer"]
+                if item_name and category == "missing_item" and item_name.lower() not in msg.lower():
+                    if lang == "en":
+                        msg = f"Got it regarding your missing **{item_name}** — {msg}"
             elif recent_ids:
                 id_list_str = ", ".join(f"`{oid}`" for oid in recent_ids)
                 cat_phrase = "refund" if category == "general_refund" else f"{category.replace('_', ' ')} refund"
@@ -1355,7 +1494,7 @@ class AgentOrchestrator:
         matched_arts = rag_res.get("matched_articles", [])
         intent = self._intent_from_article_or_category(matched_arts, explicit_category, norm_msg)
 
-        if rag_res.get("grounded", False):
+        if rag_res.get("grounded", False) and (matched_arts or self._is_in_scope_food_query(norm_msg, explicit_category)):
             action_name = "Refund Policy Inquiry" if ("refund" in norm_msg or explicit_category == "missing_item") else "Support Inquiry"
             return AgentResponse(
                 content=rag_res["answer"],

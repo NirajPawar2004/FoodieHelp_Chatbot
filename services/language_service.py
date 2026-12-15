@@ -16,10 +16,14 @@ _HINGLISH_MARKERS = {
     "mera", "meri", "mere", "kaha", "kahan", "kidhar", "kab", "aaya", "aayi", "aya", "ayega", "aayega",
     "nahi", "nhi", "abhi", "tak", "tk", "chahiye", "milega", "milegi", "karna", "krna", "kardo",
     "karu", "karun", "karein", "kiya", "tha", "thi", "lekin", "paise", "paisa", "wapas", "khana", "kharab", "bura",
-    "bhool", "miss", "ho", "gaya", "gayi", "kya", "hai", "hain", "batao", "madad", "baat",
+    "bhool", "ho", "gaya", "gayi", "kya", "hai", "hain", "batao", "madad", "baat",
     "insaan", "ordr", "radd", "cancel kar", "karni", "samasya", "shikayat", "galat",
-    "veg order", "non-veg", "bheja", "bhejo", "late ho", "deri", "kitna", "time lagega",
-    "tuti", "tooti", "tuta", "toota", "khula", "ek", "mila", "kitne", "paisa kab",
+    "veg order", "bheja", "bhejo", "late ho", "deri", "kitna", "time lagega",
+    "tuti", "tooti", "tuta", "toota", "khula", "khuli", "ek", "mila", "kitne", "paisa kab",
+    "cheez", "kam", "kal", "nikal", "nikla", "mangwayi", "hua",
+    "toh", "agar", "kripya", "krpya", "apna", "apni", "apne", "bhejein", "batayein",
+    "bataiye", "rakhein", "khayein", "khaye", "khaiye", "khao", "bilkul", "turant",
+    "sambhal", "hoga", "hogi", "honge", "saktein", "sakte",
 }
 
 # Canonical semantic normalization rules (applied to lowercase copy strictly for NLU/retrieval)
@@ -66,12 +70,14 @@ _NORMALIZATION_RULES = [
     (r"क्या\s*करूं|क्या\s*करूँ|क्या\s*करें", "what should i do"),
     # Hinglish & English phrase normalization -> canonical NLU anchors
     (r"\b(?:sold|ran)\s+out\b", "out of stock sold out"),
-    (r"\b(?:seal)\s+(?:tuti|tooti|tuta|toota|khuli|khula)\b|\b(?:tuti|tooti|tuta|toota)\s+(?:seal)\b", "broken tamper seal"),
-    (r"\bparcel\b", "package bag"),
-    (r"\b(?:ek\s+)?item\s+nahi\s+mila\b|\bnahi\s+mila\b", "missing item"),
+    (r"\b(?:seal)\s+(?:tuti|tooti|tuta|toota|khuli|khula)\b|\b(?:tuti|tooti|tuta|toota)\s+(?:seal)\b|\b(?:packet|parcel|bag|box|package)\s+(?:khula|khuli)(?:\s+hua)?\s*(?:mila|hai)?\b", "broken tamper seal opened package"),
+    (r"\bparcel\b|\bpacket\b", "package bag"),
+    (r"\b(?:ek\s+)?(?:cheez|item)\s+kam\s*(?:aayi|aaya)?\b|\bnahi\s+mila\b", "missing item"),
     (r"\bkya\s+karu\b|\bkya\s+karun\b|\bkya\s+karein\b", "what should i do"),
+    (r"\b(?:kal|parso)\s+order\s+(?:kiya|kara)\b", "ordered yesterday"),
+    (r"\b(?:abhi\s+tak\s+)?(?:paise|paisa)\s+wapas\s+nahi\s+(?:aaye|aaya|mila|mile)\b", "refund status pending not credited"),
     (r"\b(?:mera|meri)\s+order\s+(?:kaha|kahan|kidhar)\s+(?:hai|h)\b", "where is my order status"),
-    (r"\babhi\s+tak\s+nahi\s+(?:aaya|aya|pohcha|mila)\b", "late delivery not arrived order status"),
+    (r"\babhi\s+tak\s+nahi\s+(?:aaya|aya|pohcha)\b", "late delivery not arrived order status"),
     (r"\b(?:refund|paise|paisa)\s+(?:kab|wapas)\s*(?:milega|milegi|aayega)?\b", "refund status timeline"),
     (r"\bpaise\s+wapas\b|\bpaisa\s+wapas\b", "refund"),
     (r"\border\s+cancel\s+(?:karna|krna|kardo|karo)\b", "cancel my order"),
@@ -119,9 +125,15 @@ class LanguageService:
     def language_instruction(lang: str) -> str:
         """Instruction telling Gemini which language to respond in."""
         if lang == "hi":
-            return "Reply naturally in Hindi (Devanagari script), keeping Order IDs, Ticket IDs, amounts (₹), and timestamps exact."
+            return (
+                "HINDI ONLY (Devanagari script, e.g., 'कृपया खाना न खाएं और अपना Order ID साझा करें'). "
+                "Translate guidance into natural Hindi while keeping Order IDs, Ticket IDs, amounts (₹), and timestamps exact."
+            )
         if lang == "hinglish":
-            return "Reply naturally in friendly Hinglish (Roman Hindi + English mix matching the customer), keeping Order IDs, Ticket IDs, amounts (₹), and timestamps exact."
+            return (
+                "HINGLISH ONLY (Roman Hindi + English mix matching the customer, e.g., 'Agar seal tuti hai toh khana bilkul na khayein aur apna Order ID share karein'). "
+                "Do NOT reply in pure English — use natural Roman Hindi phrasing (hai, karein, apna, kripya, agar, toh, na/mat) while keeping Order IDs, Ticket IDs, amounts (₹), and timestamps exact."
+            )
         return "Reply in clear, friendly English."
 
     @staticmethod

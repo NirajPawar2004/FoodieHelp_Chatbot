@@ -32,6 +32,7 @@ CATEGORY_ARTICLE_HINTS: Dict[str, List[str]] = {
     "ticket_tracking": ["HELP01"],
     "human_escalation": ["HELP01"],
     "payment_issue": ["REF01", "REF02"],
+    "duplicate_payment": ["REF01", "REF02"],
 }
 
 CATEGORY_SOURCE_HINTS = {
@@ -129,7 +130,18 @@ class PolicyRetriever:
             results = filtered_results
             results.sort(key=lambda x: x.get("boosted_score", x.get("similarity", 0.0)), reverse=True)
 
-        final_results = results[:k]
+        # Deduplicate across article_id / chunk_id to prevent duplicate policy blocks in prompt
+        final_results: List[Dict[str, Any]] = []
+        seen_keys = set()
+        for r in results:
+            art_id = (r.get("metadata") or {}).get("article_id")
+            dedup_key = f"art:{art_id}" if art_id else f"chunk:{r.get('chunk_id', '')}"
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+            final_results.append(r)
+            if len(final_results) >= k:
+                break
 
         with self._lock:
             if len(self._cache) >= 128:

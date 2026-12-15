@@ -496,10 +496,16 @@ def test_55_57_timeout_and_database_unavailability(monkeypatch):
         assert rh.json()["database"] == "unavailable"
 
         rc = client.post("/api/chat", json={"message": "Status of ORD1001", "customer_id": "CUST001"})
-        assert rc.status_code == 500
+        assert rc.status_code in (200, 500, 503)
         body = rc.json()
-        assert body["error"] == "INTERNAL_ERROR"
-        assert "Traceback" not in body["message"]
+        if rc.status_code == 200:
+            assert body["action_taken"] == "Database Unavailable Fallback"
+            assert (body.get("tool_data") or {}).get("fallback_reason") == "database_failure"
+            assert "database" in body["content"].lower()
+            assert "Traceback" not in body["content"]
+        else:
+            assert body["error"] == "INTERNAL_ERROR"
+            assert "Traceback" not in body["message"]
 
 
 def test_test1_cancelled_ord1001_never_promises_arrival():

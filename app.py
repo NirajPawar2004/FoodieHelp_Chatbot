@@ -44,6 +44,7 @@ from database.seed import seed_database
 from ingestion.vector_store import VectorStore, index_directory
 from agent.orchestrator import agent_orchestrator
 from services.gemini_service import gemini_service
+from services.diagnostics_service import diagnostics_service
 from services.order_service import ORDER_NOT_IN_ACCOUNT_MSG
 from services.order_state_service import build_order_view
 from services.ticket_service import ticket_service
@@ -186,18 +187,25 @@ def customer_support_home(request: Request):
 
 @app.get("/health")
 def health_check():
-    """Health check endpoint verifying SQLite DB connectivity and knowledge base status."""
+    """Health check endpoint verifying SQLite DB connectivity, KB index status, and safe configuration flags."""
     try:
         with get_connection() as conn:
             conn.execute("SELECT 1").fetchone()
-        kb_count = VectorStore().get_stats().get("total_chunks", 0)
+        vs_stats = VectorStore().get_stats()
+        kb_count = vs_stats.get("total_chunks", 0)
+        snap = diagnostics_service.get_snapshot()
         return {
             "status": "ok",
             "database": "ok",
             "knowledge_base_chunks": kb_count,
+            "knowledge_base_index_status": "ready" if kb_count > 0 else "empty",
+            "retrieval_mode": "hybrid_semantic+lexical" if (gemini_service.is_available() or VectorStore().collection is not None) else "hybrid_bm25+ngram",
             "demo_mode": True,
             "ai_provider_configured": gemini_service.is_available(),
-            "storage_mode": "volume" if settings.DATA_DIR_ENV else "local",
+            "ai_model": settings.GEMINI_MODEL,
+            "last_ai_inference_status": snap.get("last_ai_inference_status", "never_run"),
+            "storage_mode": "volume" if settings.is_persistent_volume() else "local",
+            "database_persistence": "persistent_volume" if settings.is_persistent_volume() else "ephemeral_local",
         }
     except Exception as e:
         logger.error(f"Health check failed: {redact_sensitive_text(str(e))}")
@@ -205,6 +213,30 @@ def health_check():
             status_code=503,
             content={"status": "degraded", "database": "unavailable"},
         )
+
+
+@app.get("/api/internal/diagnostics")
+def internal_diagnostics(request: Request):
+    """Protected operational diagnostics (requires X-Admin-Token when ADMIN_DIAGNOSTICS_TOKEN is configured or loopback)."""
+    configured_token = settings.ADMIN_DIAGNOSTICS_TOKEN
+    supplied = request.headers.get("X-Admin-Token", "").strip()
+    client_host = request.client.host if request.client else ""
+    if configured_token:
+        if supplied != configured_token:
+            raise HTTPException(status_code=403, detail="Forbidden")
+    elif client_host not in ("127.0.0.1", "::1", "testclient"):
+        raise HTTPException(status_code=403, detail="Protected diagnostics endpoint")
+
+    snap = diagnostics_service.get_snapshot()
+    vs_stats = VectorStore().get_stats()
+    return {
+        "ai_provider_configured": gemini_service.is_available(),
+        "ai_model": settings.GEMINI_MODEL,
+        "knowledge_base_chunks": vs_stats.get("total_chunks", 0),
+        "knowledge_base_documents": vs_stats.get("total_documents", 0),
+        "storage_mode": "volume" if settings.is_persistent_volume() else "local",
+        "metrics": snap,
+    }
 
 
 @app.post("/api/chat")
@@ -227,7 +259,17 @@ def chat_endpoint(req: ChatRequest, request: Request):
     elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
     safe_tool_meta = resp.tool_data or {}
     matched_ids = safe_tool_meta.get("matched_article_ids", []) if isinstance(safe_tool_meta, dict) else []
+    scores = safe_tool_meta.get("retrieval_scores", []) if isinstance(safe_tool_meta, dict) else []
     fallback_reason = safe_tool_meta.get("fallback_reason", "none") if isinstance(safe_tool_meta, dict) else "none"
+    diagnostics_service.record_chat_turn(
+        intent=resp.intent,
+        action_taken=resp.action_taken,
+        latency_ms=elapsed_ms,
+        matched_article_ids=matched_ids,
+        retrieval_scores=scores,
+        fallback_reason=fallback_reason,
+        failed=(fallback_reason == "database_failure"),
+    )
     logger.info(
         f"chat intent={resp.intent} action={resp.action_taken} lang={resp.language} "
         f"articles={matched_ids} fallback={fallback_reason} ms={elapsed_ms}"

@@ -59,10 +59,54 @@ def _ensure_column(conn: sqlite3.Connection, table_name: str, column_name: str, 
         conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_def};")
 
 
+def _create_pre_migration_backup(db_path: Path) -> Optional[Path]:
+    """Create a safe SQLite online backup before running schema migrations on an existing DB."""
+    if not db_path.exists() or db_path.stat().st_size == 0:
+        return None
+    backup_path = db_path.with_suffix(".pre_migration.bak")
+    try:
+        src = sqlite3.connect(str(db_path), timeout=10.0)
+        dst = sqlite3.connect(str(backup_path), timeout=10.0)
+        src.backup(dst)
+        dst.close()
+        src.close()
+        return backup_path
+    except Exception:
+        return None
+
+
+CURRENT_SCHEMA_VERSION = 2
+
+
 def init_db(db_path: Optional[Path] = None) -> None:
     """Initialize tables, indexes, and non-destructive additive column migrations."""
+    target_path = Path(db_path) if db_path else settings.DATABASE_PATH
+    # Only create pre-migration backup if schema_meta is absent or older than CURRENT_SCHEMA_VERSION
+    if target_path.exists() and target_path.stat().st_size > 0:
+        try:
+            with sqlite3.connect(str(target_path), timeout=5.0) as chk:
+                has_meta = chk.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='schema_meta'"
+                ).fetchone()
+                cur_ver = 0
+                if has_meta:
+                    row = chk.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()
+                    cur_ver = int(row[0]) if row else 1
+            if cur_ver < CURRENT_SCHEMA_VERSION:
+                _create_pre_migration_backup(target_path)
+        except Exception:
+            pass
+
     with get_connection(db_path) as conn:
         cursor = conn.cursor()
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS schema_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+        """)
 
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS customers (
@@ -188,6 +232,14 @@ def init_db(db_path: Optional[Path] = None) -> None:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_refunds_order ON refunds(order_id, customer_id);")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_customer ON conversation_sessions(customer_id, updated_at DESC);")
 
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        cursor.execute(
+            """
+            INSERT INTO schema_meta (key, value, updated_at) VALUES ('schema_version', ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            (str(CURRENT_SCHEMA_VERSION), now_str),
+        )
         conn.commit()
 
 

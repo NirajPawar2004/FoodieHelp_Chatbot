@@ -20,6 +20,7 @@ data/chroma_db/
 *.db-wal
 *.db-shm
 *.sqlite3
+*.bak
 
 # Logs & temp files
 *.log
